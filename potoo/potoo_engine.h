@@ -31,7 +31,7 @@ POTOO_EXPORT int32_t potoo_engine_api(void);
 //   jit: whether code may be generated. mac: the console's network address, name: its player's name.
 //   groupServer: the address in the room that answers for the ad hoc server, "10.0.0.1".
 //   offscreen: draw without a layer, picture: where to save the last picture when the game ends. For tests.
-// One game per loaded copy of the library.
+// One game at a time. After ENDED the same loaded copy can start another.
 POTOO_EXPORT bool potoo_engine_start(const char *config, PotooEventCallback callback, void *context);
 
 // The CAMetalLayer to draw into, before start.

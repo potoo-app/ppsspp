@@ -212,6 +212,7 @@ StreamRef Find(uint32_t id) {
 
 void PotooLanStart(const PotooLan *lan) {
 	std::lock_guard<std::mutex> guard(g_lock);
+	g_streams.clear();
 	if (lan) {
 		g_lan = *lan;
 		g_open = true;

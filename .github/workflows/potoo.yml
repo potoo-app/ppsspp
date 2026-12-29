@@ -42,6 +42,8 @@ jobs:
           mkdir work pictures
           ROUND_PICTURES=$PWD/pictures build-potoo/potoo/potoo-rounds build-potoo/lib/libpotoo-ppsspp.so assets work 100 \
             pspautotests/demos/{cube,blit,morph,lights}.pbp
+          ROUND_SAME=1 build-potoo/potoo/potoo-rounds build-potoo/lib/libpotoo-ppsspp.so assets work 100 \
+            pspautotests/demos/{cube,blit,morph,lights}.pbp
       - name: ad hoc play between two consoles
         run: python3 potoo/lan_pairs.py build-potoo/potoo/potoo-lan-headless --tries 3 --verbose 6000
       - name: the same with 40 ms each way
@@ -84,9 +86,14 @@ jobs:
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b > /dev/null
           mkdir work pictures
-          SIMCTL_CHILD_ROUND_OFFSCREEN=1 SIMCTL_CHILD_ROUND_PICTURES=$PWD/pictures xcrun simctl spawn "$device" \
-            "$(find $PWD/build-SIMULATOR -name potoo-rounds -type f)" "$(find $PWD/build-SIMULATOR -name 'libpotoo-ppsspp.dylib' -type f)" \
-            $PWD/assets $PWD/work 50 $PWD/pspautotests/demos/{cube,blit,morph,lights}.pbp
+          rounds() {
+            xcrun simctl spawn "$device" \
+              "$(find $PWD/build-SIMULATOR -name potoo-rounds -type f)" "$(find $PWD/build-SIMULATOR -name 'libpotoo-ppsspp.dylib' -type f)" \
+              $PWD/assets $PWD/work 50 $PWD/pspautotests/demos/{cube,blit,morph,lights}.pbp
+          }
+          export SIMCTL_CHILD_ROUND_OFFSCREEN=1
+          SIMCTL_CHILD_ROUND_PICTURES=$PWD/pictures rounds
+          SIMCTL_CHILD_ROUND_SAME=1 rounds
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

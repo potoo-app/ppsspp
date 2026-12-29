@@ -317,6 +317,9 @@ bool potoo_engine_start(const char *config, PotooEventCallback callback, void *c
 	}
 	g_callback = callback;
 	g_callbackContext = context;
+	g_ending = false;
+	g_paused = false;
+	potoo_engine_input(0, 0.0f, 0.0f);
 	PotooLanStart(g_hasNetwork ? &g_network : nullptr);
 	g_thread = std::thread(Run);
 	return true;
@@ -360,6 +363,9 @@ void potoo_engine_end(void) {
 	g_pauseChanged.notify_all();
 	PotooLanStop();
 	g_thread.join();
+	g_layer = nullptr;
+	g_hasNetwork = false;
+	g_started = false;
 	Send(POTOO_EVENT_ENDED, 0, nullptr);
 }
 

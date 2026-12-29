@@ -1,5 +1,5 @@
-// Loads a fresh copy of the engine, plays for a while, quits and starts over, as Potoo does between
-// games, and prints what each round left behind.
+// Loads a fresh copy of the engine, plays for a while, quits and starts over, and prints what each round
+// left behind. With ROUND_SAME every round uses the one copy loaded first.
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -83,6 +83,8 @@ int main(int argc, char **argv) {
 	const int milliseconds = getenv("ROUND_MS") ? atoi(getenv("ROUND_MS")) : 1000;
 	const fs::path pictures = getenv("ROUND_PICTURES") ? getenv("ROUND_PICTURES") : "";
 	const bool offscreen = getenv("ROUND_OFFSCREEN") != nullptr;
+	const bool same = getenv("ROUND_SAME") != nullptr;
+	void *handle = nullptr;
 	int bad = 0;
 	long allowed = 1000, files = 1000;
 	for (int i = 0; i < count; i++) {
@@ -90,9 +92,13 @@ int main(int argc, char **argv) {
 		const fs::path folder = work / ("round" + std::to_string(i));
 		fs::create_directories(folder / "memory");
 		fs::create_directories(folder / "data");
-		const fs::path copy = folder / library.filename();
-		fs::copy_file(library, copy, fs::copy_options::overwrite_existing);
-		void *handle = dlopen(copy.c_str(), RTLD_NOW | RTLD_LOCAL);
+		if (!same) {
+			const fs::path copy = folder / library.filename();
+			fs::copy_file(library, copy, fs::copy_options::overwrite_existing);
+			handle = dlopen(copy.c_str(), RTLD_NOW | RTLD_LOCAL);
+		} else if (!handle) {
+			handle = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
+		}
 		if (!handle) {
 			fprintf(stderr, "%s\n", dlerror());
 			return 1;
@@ -116,7 +122,7 @@ int main(int argc, char **argv) {
 		const auto quit = std::chrono::steady_clock::now();
 		end();
 		const long took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - quit).count();
-		if (getenv("ROUND_CLOSE")) dlclose(handle);
+		if (!same && getenv("ROUND_CLOSE")) dlclose(handle);
 		fs::remove_all(folder);
 		// A joined thread is still counted for a moment.
 		Left left = Look();
