@@ -1,6 +1,6 @@
 # Only the engine's own calls are visible. Anything else the loader could share between two copies
 # of this library in one process would keep state from the last game.
-add_library(potoo-ppsspp SHARED potoo_engine.cpp potoo_engine.h read.cpp lan.cpp lan.h lan_engine.h sockets.cpp)
+add_library(potoo-ppsspp SHARED potoo_engine.cpp potoo_engine.h follow.cpp follow.h read.cpp lan.cpp lan.h lan_engine.h sockets.cpp)
 target_include_directories(potoo-ppsspp PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(potoo-ppsspp PRIVATE Core ${CMAKE_THREAD_LIBS_INIT})
 if(APPLE)

@@ -15,21 +15,26 @@ HEADER = 0x54
 IMPORTS = [("sceDisplay", 0x984C27E7), ("LoadExecForUser", 0x05572A5F)]  # sceDisplayWaitVblankStart, sceKernelExitGame
 
 
-def program(crashes):
-    """A PSP program that waits for a few frames, then jumps to address 0 or quits."""
-    code = 14 * 4
-    stubs = BASE + code
-    wait, leave = stubs, stubs + 8
-    call = lambda address: 0x0C000000 | address >> 2 & 0x03FFFFFF
-    text = [
+def call(address):
+    return 0x0C000000 | address >> 2 & 0x03FFFFFF
+
+
+def waits(crashes):
+    """Waits for a few frames, then jumps to address 0 or quits."""
+    return lambda wait, leave: [
         0x24100005,  # li s0, 5
         call(wait), 0,
         0x2610FFFF,  # addiu s0, s0, -1
         0x1600FFFC, 0,  # bnez s0, the first call
         *([0x00000008, 0] if crashes else [call(leave), 0]),  # jr zero
-        0x1000FFFF, 0,  # loops here
-        0, 0,
     ]
+
+
+def program(does):
+    """A PSP program of what `does` gives for the addresses of its two calls."""
+    code = 14 * 4
+    stubs = BASE + code
+    text = [*does(stubs, stubs + 8), 0x1000FFFF, 0]  # loops there
     image = b"".join(struct.pack("<I", word) for word in text).ljust(code, b"\0")
     image += struct.pack("<II", 0x03E00008, 0) * 2  # the stubs, which the loader fills
     nids = BASE + len(image)
@@ -55,7 +60,7 @@ def main():
         with tempfile.TemporaryDirectory() as folder:
             game = os.path.join(folder, "game.elf")
             with open(game, "wb") as file:
-                file.write(program(crashes=ending == "failed"))
+                file.write(program(waits(crashes=ending == "failed")))
             subprocess.run([rounds, library, assets, folder, "2", game], env={**os.environ, "ROUND_END": ending}, check=True)
 
 

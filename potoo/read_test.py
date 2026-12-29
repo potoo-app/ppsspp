@@ -31,8 +31,8 @@ def sfo(values):
     return b"\0PSF" + struct.pack("<IIII", 0x101, start, start + len(keys), len(values)) + entries + keys + data
 
 
-def pbp(about):
-    parts = [about, ICON, b"", b"", PICTURE, b"", b"\x7fELF" + bytes(60), b""]
+def pbp(about, program=b"\x7fELF" + bytes(60)):
+    parts = [about, ICON, b"", b"", PICTURE, b"", program, b""]
     offsets, at = [], 40
     for part in parts:
         offsets.append(at)

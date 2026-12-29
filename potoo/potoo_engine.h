@@ -31,7 +31,11 @@ POTOO_EXPORT int32_t potoo_engine_api(void);
 //   game, assets, memory, data: paths. layer: use the Metal layer given to potoo_engine_set_layer.
 //   jit: whether code may be generated. mac: the console's network address, name: its player's name.
 //   language: the player's, as "de" or "zh-Hant-TW", for games that ask the console.
-//   scale: how many times the console's 480x272 it draws at, 0 for what the layer needs.
+//   settings: a JSON file of what the player may change, followed while the game runs. Each is optional:
+//     scale: how many times the console's 480x272 it draws at, 0 for what the layer needs.
+//     filtering: auto, nearest, linear or best. frameSkip: frames left out for each one drawn, -1 as needed.
+//     speed: in percent. confirm: cross or circle, as games ask the console when they start.
+//   The game's cheats, PSP/Cheats/<id>.ini on the memory stick, are followed too. Without the file cheats are off.
 //   groupServer: the address in the room that answers for the ad hoc server, "10.0.0.1".
 //   offscreen: draw without a layer, picture: where to save the last picture when the game ends. For tests.
 // One game at a time. After ENDED the same loaded copy can start another.

@@ -1,6 +1,6 @@
 // Loads a fresh copy of the engine, plays for a while, quits and starts over, and prints what each round
 // left behind. With ROUND_SAME every round uses the one copy loaded first. ROUND_END is quit or failed when
-// that is how the game itself has to end.
+// that is how the game itself has to end, ROUND_SETTINGS the settings file it follows.
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
 		output.clear();
 		const std::string config = "{\"game\":\"" + game + "\",\"assets\":\"" + argv[2] + "\",\"memory\":\"" +
 			(folder / "memory").string() + "\",\"data\":\"" + (folder / "data").string() + "\",\"offscreen\":" + (offscreen ? "true" : "false") +
+			(getenv("ROUND_SETTINGS") ? std::string(",\"settings\":\"") + getenv("ROUND_SETTINGS") + "\"" : "") +
 			(pictures.empty() ? "" : ",\"picture\":\"" + (pictures / ("round" + std::to_string(i) + ".png")).string() + "\"") + "}";
 		if (!start(config.c_str(), Event, nullptr)) return 1;
 		int16_t sound[960];

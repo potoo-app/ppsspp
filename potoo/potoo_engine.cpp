@@ -1,4 +1,5 @@
 #include "potoo/potoo_engine.h"
+#include "potoo/follow.h"
 #include "potoo/lan_engine.h"
 
 #include <algorithm>
@@ -58,13 +59,15 @@ struct Options {
 	std::string mac;
 	std::string name;
 	std::string groupServer;
+	std::string settings;
 	std::string picture;
 	bool layer = false;
 	bool offscreen = false;
 	bool jit = false;
-	int scale = 0;
 	std::string language;
 };
+
+constexpr int FRAMES_PER_LOOK = 20;  // A third of a second.
 
 Options g_options;
 PotooEventCallback g_callback;
@@ -127,7 +130,7 @@ bool ReadOptions(const char *text) {
 	g_options.layer = root.getBoolOr("layer", false);
 	g_options.offscreen = root.getBoolOr("offscreen", false);
 	g_options.jit = root.getBoolOr("jit", false);
-	g_options.scale = std::clamp(root.getInt("scale", 0), 0, 10);
+	g_options.settings = root.getStringOr("settings", "");
 	return !g_options.game.empty() && !g_options.assets.empty() && !g_options.memory.empty() && !g_options.data.empty();
 }
 
@@ -139,7 +142,7 @@ void Configure() {
 	g_Config.bFirstRun = false;
 	g_Config.bSoftwareRendering = !(g_options.layer || g_options.offscreen);
 	g_Config.bEnableSound = true;
-	g_Config.iInternalResolution = g_options.scale;
+	g_Config.iInternalResolution = 0;  // What the layer needs. The settings file may say otherwise.
 	g_Config.iLanguage = -1;  // By sLanguageIni.
 	g_Config.sLanguageIni = g_options.language;
 	g_Config.iCpuCore = (int)(g_options.jit ? CPUCore::JIT : CPUCore::IR_INTERPRETER);
@@ -269,6 +272,7 @@ void Play(GraphicsContext *graphics) {
 	parameter.pixelHeight = (uint32_t)size ? (int)(uint32_t)size : 272;
 	g_display.Recalculate(parameter.pixelWidth, parameter.pixelHeight, 1.0f, 1.0f, 1.0f);
 
+	PotooFollower follower(g_options.settings);
 	std::string error;
 	if (!PSP_InitStart(parameter)) {
 		Send(POTOO_EVENT_FAILED, 0, "The game could not be opened.");
@@ -282,6 +286,7 @@ void Play(GraphicsContext *graphics) {
 		return;
 	}
 	Send(POTOO_EVENT_STARTED, 0, g_paramSFO.GetDiscID().c_str());
+	follower.Look();
 
 	Draw::DrawContext *draw = graphics->GetDrawContext();
 	int64_t frames = 0;
@@ -300,6 +305,9 @@ void Play(GraphicsContext *graphics) {
 			Send(POTOO_EVENT_FRAME, ++frames, nullptr);
 			if (g_options.layer) {
 				TakeSize(graphics);
+			}
+			if (frames % FRAMES_PER_LOOK == 0) {
+				follower.Look();
 			}
 			BeginFrame(draw);
 		}
