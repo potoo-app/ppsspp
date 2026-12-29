@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks what potoo-reader says about packages, discs and damaged files. Needs genisoimage or xorrisofs.
+"""Checks what potoo-reader says about packages, discs and damaged files. Discs need genisoimage or xorrisofs.
 
 read_test.py READER
 """
@@ -71,12 +71,15 @@ def main():
         whole = pbp(about)
         is_whole(read(write("EBOOT.PBP", whole)), "package")
 
+        images = [whole]
         for name, data in {"SYSDIR/EBOOT.BIN": b"\x7fELF" + bytes(2048), "PARAM.SFO": about, "ICON0.PNG": ICON, "PIC1.PNG": PICTURE}.items():
             write("disc/PSP_GAME/" + name, data)
         write("disc/UMD_DATA.BIN", b"TEST-00001|0123456789ABCDEF|0001|G")
         disc = os.path.join(folder, "game.iso")
-        subprocess.run([maker, "-quiet", "-sysid", "PSP GAME", "-iso-level", "4", "-o", disc, os.path.join(folder, "disc")], check=True)
-        is_whole(read(disc), "disc")
+        if maker:
+            subprocess.run([maker, "-quiet", "-sysid", "PSP GAME", "-iso-level", "4", "-o", disc, os.path.join(folder, "disc")], check=True)
+            is_whole(read(disc), "disc")
+            images.append(open(disc, "rb").read())
 
         for name in ("cube", "blit"):
             said = read(os.path.join(ROOT, "pspautotests", "demos", name + ".pbp"))
@@ -87,13 +90,12 @@ def main():
         assert read(os.path.join(folder, "missing.iso"))["kind"] == "unknown"
 
         chance = random.Random(1)
-        image = open(disc, "rb").read()
         for number in range(1000):
-            data = bytearray(chance.choice((whole, image)))
+            data = bytearray(chance.choice(images))
             for _ in range(chance.randrange(1, 40)):
                 data[chance.randrange(len(data))] = chance.randrange(256)
             read(write("damaged%d" % (number % 2) + chance.choice((".iso", ".pbp", ".cso")), bytes(data[:chance.randrange(1, len(data))])))
-    print("reader: good")
+    print("reader: good" if maker else "reader: good, discs not checked")
 
 
 if __name__ == "__main__":

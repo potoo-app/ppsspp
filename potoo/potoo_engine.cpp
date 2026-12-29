@@ -244,9 +244,10 @@ bool WaitIfPaused() {
 
 void SavePicture() {
 	GPUDebugBuffer buffer;
-	u32 width = 480, height = 272;
 	u8 *converted = nullptr;
 	if (gpu && gpu->GetCurrentFramebuffer(buffer, GPU_DBG_FRAMEBUF_DISPLAY)) {
+		const u32 scale = std::max<u32>(buffer.GetScaleFactor(), 1);
+		u32 width = 480 * scale, height = 272 * scale;
 		if (const u8 *pixels = ConvertBufferToScreenshot(buffer, false, converted, width, height)) {
 			Save888RGBScreenshot(Path(g_options.picture), ScreenshotFormat::PNG, pixels, width, height);
 		}

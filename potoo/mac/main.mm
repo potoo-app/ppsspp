@@ -6,7 +6,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <Carbon/Carbon.h>
 #import <GameController/GameController.h>
-#import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/QuartzCore.h>
 
 #include <cstdio>
 #include <unordered_map>
@@ -40,6 +40,12 @@ const std::unordered_map<uint16_t, Direction> kStick = {
 void Say(const char *text) {
 	puts(text);
 	fflush(stdout);
+}
+
+// Quitting waits in a nested run loop, where the main dispatch queue may be stuck behind the block that asked to quit.
+void OnMain(void (^block)()) {
+	CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, block);
+	CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 }  // namespace
@@ -223,9 +229,9 @@ static void Event(void *context, int32_t event, int64_t value, const char *text)
 		printf("failed: %s\n", text ? text : "");
 		fflush(stdout);
 		app.status = 1;
-		dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+		OnMain(^{ [NSApp terminate:nil]; });
 	} else if (event == POTOO_EVENT_QUIT) {
-		dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+		OnMain(^{ [NSApp terminate:nil]; });
 	}
 }
 
@@ -340,7 +346,7 @@ static void Event(void *context, int32_t event, int64_t value, const char *text)
 	[self introduce];
 	signal(SIGTERM, SIG_IGN);
 	_asked = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
-	dispatch_source_set_event_handler(_asked, ^{ [NSApp terminate:nil]; });
+	dispatch_source_set_event_handler(_asked, ^{ OnMain(^{ [NSApp terminate:nil]; }); });
 	dispatch_resume(_asked);
 	_awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated | NSActivityIdleDisplaySleepDisabled reason:@"playing"];
 
@@ -376,7 +382,7 @@ static void Event(void *context, int32_t event, int64_t value, const char *text)
 	_ending = YES;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		potoo_engine_end();
-		dispatch_async(dispatch_get_main_queue(), ^{
+		OnMain(^{
 			if (self->_audio) {
 				AudioOutputUnitStop(self->_audio);
 			}
