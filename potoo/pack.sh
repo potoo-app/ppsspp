@@ -44,6 +44,10 @@ make_framework() {
 	install_name_tool -id @rpath/PPSSPP.framework/PPSSPP "$framework/PPSSPP"
 	cp "$here/ios/Info.plist" "$framework/Info.plist"
 	plutil -replace CFBundleSupportedPlatforms -json "[\"$3\"]" "$framework/Info.plist"
+	if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+		plutil -replace CFBundleShortVersionString -string "${GITHUB_REF_NAME#potoo-}" "$framework/Info.plist"
+		plutil -replace CFBundleVersion -string "${GITHUB_REF_NAME#potoo-}" "$framework/Info.plist"
+	fi
 	plutil -convert binary1 "$framework/Info.plist"
 }
 
