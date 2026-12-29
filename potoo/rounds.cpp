@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -16,6 +17,7 @@
 
 #ifdef __APPLE__
 #include <mach/mach.h>
+#include <pthread.h>
 #endif
 
 #include "potoo_engine.h"
@@ -42,15 +44,43 @@ struct Left {
 };
 
 #ifdef __APPLE__
+// Whether it is an idle worker of the system's thread pool, which comes and goes as the system likes.
+static bool Waits(thread_act_t thread) {
+#ifdef __arm64__
+	arm_thread_state64_t state;
+	mach_msg_type_number_t size = ARM_THREAD_STATE64_COUNT;
+	Dl_info at;
+	return thread_get_state(thread, ARM_THREAD_STATE64, (thread_state_t)&state, &size) == KERN_SUCCESS &&
+		dladdr((void *)arm_thread_state64_get_pc(state), &at) && at.dli_sname && !strcmp(at.dli_sname, "__workq_kernreturn");
+#else
+	return false;
+#endif
+}
+
+static void Name() {
+	thread_act_array_t threads;
+	mach_msg_type_number_t count = 0;
+	if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) return;
+	for (mach_msg_type_number_t i = 0; i < count; i++) {
+		char name[64] = "";
+		if (pthread_t thread = pthread_from_mach_thread_np(threads[i])) pthread_getname_np(thread, name, sizeof(name));
+		printf("    thread \"%s\"%s\n", name, Waits(threads[i]) ? " (the system's, idle)" : "");
+		mach_port_deallocate(mach_task_self(), threads[i]);
+	}
+	vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(*threads));
+}
+
 static Left Look() {
 	Left left{};
 	thread_act_array_t threads;
 	mach_msg_type_number_t count = 0;
 	if (task_threads(mach_task_self(), &threads, &count) == KERN_SUCCESS) {
-		for (mach_msg_type_number_t i = 0; i < count; i++) mach_port_deallocate(mach_task_self(), threads[i]);
+		for (mach_msg_type_number_t i = 0; i < count; i++) {
+			if (!Waits(threads[i])) left.threads++;
+			mach_port_deallocate(mach_task_self(), threads[i]);
+		}
 		vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(*threads));
 	}
-	left.threads = count;
 	for (int fd = 0; fd < 1024; fd++)
 		if (fcntl(fd, F_GETFD) != -1) left.files++;
 	task_vm_info_data_t info;
@@ -73,6 +103,8 @@ static Left Look() {
 	for (auto &e : fs::directory_iterator("/proc/self/fd")) { (void)e; left.files++; }
 	return left;
 }
+
+static void Name() {}
 #endif
 
 int main(int argc, char **argv) {
@@ -118,8 +150,15 @@ int main(int argc, char **argv) {
 			(pictures.empty() ? "" : ",\"picture\":\"" + (pictures / ("round" + std::to_string(i) + ".png")).string() + "\"") + "}";
 		if (!start(config.c_str(), Event, nullptr)) return 1;
 		int16_t sound[960];
-		const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
-		while (std::chrono::steady_clock::now() < until) {
+		// The first Metal start on a fresh system takes seconds, so the time to play counts from the first frame.
+		const auto started = std::chrono::steady_clock::now();
+		auto until = started + std::chrono::seconds(60);
+		long first = -1;
+		while (std::chrono::steady_clock::now() < until && !ended) {
+			if (first < 0 && frames > 0) {
+				first = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+				until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+			}
 			audio(sound, 480, 48000);
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		}
@@ -138,10 +177,13 @@ int main(int argc, char **argv) {
 		if (i < 2) allowed = left.threads, files = left.files;
 		const bool drew = pictures.empty() || fs::exists(pictures / ("round" + std::to_string(i) + ".png"));
 		const bool good = failed == (ending == "failed") && quit_itself == (ending == "quit") && ended == 1 && frames > 0 && drew && left.threads <= allowed && left.files <= files;
-		printf("%3d %s frames %4ld quit %4ld ms threads %ld files %ld resident %ld MB own %ld MB %s\n", i, good ? "ok " : "BAD", (long)frames,
+		printf("%3d %s first %5ld ms frames %4ld quit %4ld ms threads %ld files %ld resident %ld MB own %ld MB %s\n", i, good ? "ok " : "BAD", first, (long)frames,
 			took, left.threads, left.files, left.resident, left.own, fs::path(game).filename().c_str());
 		fflush(stdout);
-		if (!good) bad++;
+		if (!good) {
+			bad++;
+			Name();
+		}
 	}
 	printf("bad rounds: %d of %d\n", bad, count);
 	return bad ? 1 : 0;
