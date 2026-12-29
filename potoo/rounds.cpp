@@ -121,7 +121,8 @@ int main(int argc, char **argv) {
 	const std::string ending = getenv("ROUND_END") ? getenv("ROUND_END") : "";
 	void *handle = nullptr;
 	int bad = 0;
-	long allowed = 1000, files = 1000;
+	const Left before = Look();
+	long allowed = before.threads, files = before.files;
 	for (int i = 0; i < count; i++) {
 		const std::string game = argv[5 + i % (argc - 5)];
 		const fs::path folder = work / ("round" + std::to_string(i));
@@ -154,7 +155,7 @@ int main(int argc, char **argv) {
 		const auto started = std::chrono::steady_clock::now();
 		auto until = started + std::chrono::seconds(60);
 		long first = -1;
-		while (std::chrono::steady_clock::now() < until && !ended) {
+		while (std::chrono::steady_clock::now() < until && !ended && !failed && !quit_itself) {
 			if (first < 0 && frames > 0) {
 				first = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
 				until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
@@ -173,8 +174,10 @@ int main(int argc, char **argv) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(5));
 			left = Look();
 		}
+#ifdef __APPLE__
 		// The system's own (Metal, Dispatch) come with the first game and stay, so the second round sets the mark.
 		if (i < 2) allowed = left.threads, files = left.files;
+#endif
 		const bool drew = pictures.empty() || fs::exists(pictures / ("round" + std::to_string(i) + ".png"));
 		const bool good = failed == (ending == "failed") && quit_itself == (ending == "quit") && ended == 1 && frames > 0 && drew && left.threads <= allowed && left.files <= files;
 		printf("%3d %s first %5ld ms frames %4ld quit %4ld ms threads %ld files %ld resident %ld MB own %ld MB %s\n", i, good ? "ok " : "BAD", first, (long)frames,

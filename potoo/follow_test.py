@@ -34,7 +34,7 @@ def waits_for_the_cheat(wait, leave):
 def main():
     rounds, library, assets = map(os.path.abspath, sys.argv[1:4])
 
-    def play(end="", settings=None, cheat=None):
+    def play(end="", settings=None, cheat=None, gone=False):
         with tempfile.TemporaryDirectory() as folder:
             game, chosen = os.path.join(folder, "game.pbp"), os.path.join(folder, "settings.json")
             with open(game, "wb") as file:
@@ -47,6 +47,9 @@ def main():
             if settings:
                 with open(chosen, "w") as file:
                     json.dump(settings, file)
+            if gone:
+                time.sleep(0.8)
+                os.remove(chosen)
             if cheat:
                 with open(os.path.join(cheats, ID + ".ini"), "w") as file:
                     file.write(cheat)
@@ -56,8 +59,9 @@ def main():
             return int(re.search(r"frames +(\d+)", said)[1])
 
     usual = play()
-    assert play(settings={"speed": 300}) > 1.5 * usual
+    assert play(settings={"speed": 300}) > 2 * usual
     assert play(settings={"speed": 50}) < 0.8 * usual
+    assert play(settings={"speed": 300}, gone=True) < 1.8 * usual
     play(cheat=CHEAT.format(0))
     play(end="quit", cheat=CHEAT.format(1))
 

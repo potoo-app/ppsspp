@@ -21,7 +21,6 @@
 #include "Common/Data/Text/I18n.h"
 #include "Common/GPU/thin3d.h"
 #include "Common/Log/LogManager.h"
-#include "Common/Net/Resolve.h"
 #include "Common/StringUtils.h"
 #include "Common/System/Display.h"
 #include "Common/System/NativeApp.h"
@@ -95,9 +94,10 @@ void Send(PotooEvent event, int64_t value, const char *text) {
 }
 
 // PPSSPP's name for a language tag like "zh-Hant-TW", which is also how its table of the console's languages has it.
-std::string LanguageKey(std::string_view tag) {
+std::string LanguageKey(std::string tag) {
+	std::transform(tag.begin(), tag.end(), tag.begin(), [](unsigned char c) { return (char)tolower(c); });
 	if (startsWith(tag, "zh")) {
-		for (const char *part : {"Hant", "TW", "HK", "MO"}) {
+		for (const char *part : {"hant", "tw", "hk", "mo"}) {
 			if (tag.find(part) != tag.npos) {
 				return "zh_TW";
 			}
@@ -105,33 +105,36 @@ std::string LanguageKey(std::string_view tag) {
 		return "zh_CN";
 	}
 	for (const char *key : {"ja_JP", "fr_FR", "es_ES", "de_DE", "it_IT", "nl_NL", "pt_PT", "ru_RU", "ko_KR", "th_TH"}) {
-		if (tag.substr(0, tag.find_first_of("-_")) == std::string_view(key, 2)) {
+		if (tag.substr(0, tag.find_first_of("-_")) == std::string(key, 2)) {
 			return key;
 		}
 	}
 	return "en_US";
 }
 
-bool ReadOptions(const char *text) {
+bool ReadOptions(const char *text, Options *options) {
 	json::JsonReader reader(text, strlen(text));
 	if (!reader.ok()) {
 		return false;
 	}
 	const json::JsonGet root = reader.root();
-	g_options.game = root.getStringOr("game", "");
-	g_options.assets = root.getStringOr("assets", "");
-	g_options.memory = root.getStringOr("memory", "");
-	g_options.data = root.getStringOr("data", "");
-	g_options.mac = root.getStringOr("mac", "");
-	g_options.name = root.getStringOr("name", "");
-	g_options.groupServer = root.getStringOr("groupServer", "");
-	g_options.picture = root.getStringOr("picture", "");
-	g_options.language = LanguageKey(root.getStringOr("language", ""));
-	g_options.layer = root.getBoolOr("layer", false);
-	g_options.offscreen = root.getBoolOr("offscreen", false);
-	g_options.jit = root.getBoolOr("jit", false);
-	g_options.settings = root.getStringOr("settings", "");
-	return !g_options.game.empty() && !g_options.assets.empty() && !g_options.memory.empty() && !g_options.data.empty();
+	options->game = root.getStringOr("game", "");
+	options->assets = root.getStringOr("assets", "");
+	options->memory = root.getStringOr("memory", "");
+	options->data = root.getStringOr("data", "");
+	options->mac = root.getStringOr("mac", "");
+	options->name = root.getStringOr("name", "");
+	options->groupServer = root.getStringOr("groupServer", "");
+	options->picture = root.getStringOr("picture", "");
+	options->language = LanguageKey(root.getStringOr("language", ""));
+	options->layer = root.getBoolOr("layer", false);
+	options->offscreen = root.getBoolOr("offscreen", false);
+#if !POTOO_METAL
+	options->layer = options->offscreen = false;
+#endif
+	options->jit = root.getBoolOr("jit", false);
+	options->settings = root.getStringOr("settings", "");
+	return !options->game.empty() && !options->assets.empty() && !options->memory.empty() && !options->data.empty();
 }
 
 void Configure() {
@@ -175,6 +178,9 @@ GraphicsContext *MakeGraphics(std::string *error) {
 		auto *metal = new MetalGraphicsContext();
 		if (g_options.offscreen) {
 			metal->SetOffscreen(480, 272);
+		} else {
+			const uint64_t size = g_size;
+			metal->SetLayerSize((int)(size >> 32), (int)(uint32_t)size);
 		}
 		std::string device;
 		if (!metal->InitAPI(nullptr, &device, error)) {
@@ -203,6 +209,9 @@ void TakeSize(GraphicsContext *graphics) {
 	parameter.pixelWidth = width;
 	parameter.pixelHeight = height;
 	g_display.Recalculate(width, height, 1.0f, 1.0f, 1.0f);
+#if POTOO_METAL
+	static_cast<MetalGraphicsContext *>(graphics)->SetLayerSize(width, height);
+#endif
 	graphics->Resize();
 	if (gpu) {
 		gpu->NotifyDisplayResized();
@@ -264,6 +273,7 @@ void Play(GraphicsContext *graphics) {
 	parameter.enableSound = true;
 	parameter.fileToStart = Path(g_options.game);
 	parameter.nandRoot = g_Config.nandRootDirectory;
+	parameter.loadGameConfigs = false;  // The settings file is the only one.
 	parameter.headLess = graphics->GetDrawContext() == nullptr;
 	parameter.renderScaleFactor = 1;
 	parameter.renderWidth = 480;
@@ -330,7 +340,6 @@ void Play(GraphicsContext *graphics) {
 void Run() {
 	SetCurrentThreadName("PotooEngine");
 	TimeInit();
-	net::Init();
 	g_Config.Init();
 	static bool logging = false;
 	g_logManager.Init(&logging, true);
@@ -369,7 +378,6 @@ void Run() {
 	Core_RegisterDebugOutputListeners(nullptr, nullptr);
 	g_VFS.Clear();
 	g_logManager.Shutdown();
-	net::Shutdown();
 	TimeShutdown();
 	g_threadManager.Teardown();
 }
@@ -381,9 +389,11 @@ int32_t potoo_engine_api(void) {
 }
 
 bool potoo_engine_start(const char *config, PotooEventCallback callback, void *context) {
-	if (!config || !ReadOptions(config) || g_started.exchange(true)) {
+	Options options;
+	if (!config || !ReadOptions(config, &options) || g_started.exchange(true)) {
 		return false;
 	}
+	g_options = options;
 	g_callback = callback;
 	g_callbackContext = context;
 	g_ending = false;
@@ -409,8 +419,11 @@ void potoo_engine_input(uint32_t buttons, float x, float y) {
 }
 
 int32_t potoo_engine_audio(int16_t *out, int32_t frames, int32_t rate) {
+	if (!out || frames <= 0) {
+		return 0;
+	}
 	std::lock_guard<std::mutex> guard(g_audioLock);
-	if (!g_resampler) {
+	if (!g_resampler || rate <= 0) {
 		std::fill(out, out + frames * 2, (int16_t)0);
 		return 0;
 	}
@@ -444,8 +457,11 @@ void potoo_engine_end(void) {
 }
 
 void potoo_engine_lan(const PotooLan *lan) {
-	g_hasNetwork = lan != nullptr;
-	if (lan) {
+	if (g_started) {
+		return;
+	}
+	g_hasNetwork = lan && lan->datagram && lan->open && lan->send && lan->close;
+	if (g_hasNetwork) {
 		g_network = *lan;
 	}
 }

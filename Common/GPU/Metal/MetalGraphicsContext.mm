@@ -75,7 +75,10 @@ bool MetalGraphicsContext::InitSurface(WindowSystem winsys, void *data1, void *d
 	}
 	int width = renderManager_->BackbufferWidth();
 	int height = renderManager_->BackbufferHeight();
-	if (layer) {
+	if (layerWidth_ > 0 && layerHeight_ > 0) {
+		width = layerWidth_;
+		height = layerHeight_;
+	} else if (layer) {
 		LayerPixelSize(layer, &width, &height);
 	}
 	INFO_LOG(Log::G3D, "Metal: Using %s, backbuffer %dx%d%s, %s", [[device name] UTF8String], width, height, layer ? "" : " (offscreen)", useThread ? "render thread" : "no render thread");
@@ -107,8 +110,10 @@ void MetalGraphicsContext::Resize() {
 	if (offscreenWidth_ > 0 || !layer_) {
 		return;
 	}
-	int width, height;
-	LayerPixelSize((__bridge CAMetalLayer *)layer_, &width, &height);
+	int width = layerWidth_, height = layerHeight_;
+	if (width <= 0 || height <= 0) {
+		LayerPixelSize((__bridge CAMetalLayer *)layer_, &width, &height);
+	}
 	draw_->HandleEvent(Draw::Event::LOST_BACKBUFFER, renderManager_->BackbufferWidth(), renderManager_->BackbufferHeight());
 	draw_->HandleEvent(Draw::Event::GOT_BACKBUFFER, width, height);
 }

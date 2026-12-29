@@ -27,10 +27,10 @@ static std::string StampOf(const Path &file) {
 	return std::to_string(written.tv_sec) + "." + std::to_string(written.tv_nsec) + " " + std::to_string(info.st_size) + " " + std::to_string(info.st_ino);
 }
 
-static void TakeSettings(const std::string &text) {
+static bool TakeSettings(const std::string &text) {
 	json::JsonReader reader(text.c_str(), text.size());
 	if (!reader.ok()) {
-		return;
+		return false;
 	}
 	const json::JsonGet root = reader.root();
 
@@ -50,16 +50,17 @@ static void TakeSettings(const std::string &text) {
 		gpu->NotifyConfigChanged();
 		gpu->NotifyRenderResized(g_Config.GetDisplayLayoutConfig(DeviceOrientation::Landscape));
 	}
+	return true;
 }
 
 void PotooFollower::Look() {
 	if (!settings_.empty()) {
 		const Path file(settings_);
 		const Stamp stamp = StampOf(file);
-		std::string text;
-		if (!stamp.empty() && stamp != settingsStamp_ && File::ReadTextFileToString(file, &text)) {
+		std::string text = "{}";  // Without the file everything is as usual.
+		// One that is only half there is read again next time.
+		if (stamp != settingsStamp_ && (stamp.empty() || File::ReadTextFileToString(file, &text)) && TakeSettings(text)) {
 			settingsStamp_ = stamp;
-			TakeSettings(text);
 		}
 	}
 

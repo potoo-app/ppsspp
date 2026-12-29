@@ -34,6 +34,12 @@ public:
 		offscreenHeight_ = height;
 	}
 
+	// The layer's size in pixels, if the layer itself is changed on another thread. Resize and InitSurface use it.
+	void SetLayerSize(int width, int height) {
+		layerWidth_ = width;
+		layerHeight_ = height;
+	}
+
 	bool InitAPI(void *wnd, std::string *deviceName, std::string *errorMessage) override;
 	// data1 is the CAMetalLayer (bridged), unless offscreen.
 	bool InitSurface(WindowSystem winsys, void *data1, void *data2, std::string *errorMessage) override;
@@ -51,4 +57,6 @@ private:
 	Draw::DrawContext *draw_ = nullptr;
 	int offscreenWidth_ = 0;
 	int offscreenHeight_ = 0;
+	int layerWidth_ = 0;
+	int layerHeight_ = 0;
 };

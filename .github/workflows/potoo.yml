@@ -43,6 +43,8 @@ jobs:
         run: python3 potoo/ends_test.py build-potoo/potoo/potoo-rounds build-potoo/lib/libpotoo-ppsspp.so assets
       - name: settings and cheats while a game runs
         run: python3 potoo/follow_test.py build-potoo/potoo/potoo-rounds build-potoo/lib/libpotoo-ppsspp.so assets
+      - name: what the engine does with bad calls
+        run: python3 potoo/engine_test.py build-potoo/lib/libpotoo-ppsspp.so assets
       - name: 100 rounds
         run: |
           mkdir work pictures
@@ -85,7 +87,7 @@ jobs:
           otool -L "$library"
           nm -gU "$library"
           test -z "$(nm -gU "$library" | grep -v ' _potoo_engine_')"
-          test -z "$(nm -gu "$library" | grep -wE '_socket|_getaddrinfo|_gethostbyname')"
+          test -z "$(nm -gu "$library" | grep -E '_(socket|getaddrinfo|gethostbyname|OBJC_CLASS_\$_NSURLSession)$')"
       - name: 50 rounds
         run: |
           device=$(xcrun simctl create potoo com.apple.CoreSimulator.SimDeviceType.iPhone-17)
@@ -106,6 +108,7 @@ jobs:
           cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON -DHEADLESS=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           ninja -C build-mac potoo-mac potoo-reader
+          test -z "$(nm -gu "$(find build-mac -name libpotoo-ppsspp.dylib -type f | head -1)" | grep -E '_(socket|getaddrinfo|gethostbyname|OBJC_CLASS_\$_NSURLSession)$')"
           python3 potoo/read_test.py "$(find build-mac -name potoo-reader -type f)"
           app=$(find $PWD/build-mac -name PPSSPP.app -type d)
           codesign --force --deep --sign - --options runtime --entitlements potoo/mac/PPSSPP.entitlements "$app"

@@ -27,7 +27,7 @@ codesign --force --sign - --options runtime --entitlements "$here/mac/PPSSPP.ent
 reader=$folder/host/potoo-reader
 cp "$(find_one "$mac" potoo-reader f)" "$reader"
 cp "$(find_one "$mac" libpotoo-ppsspp.dylib f)" "$folder/host/"
-for path in $(otool -l "$reader" | awk '/LC_RPATH/ { found = 1 } found && $1 == "path" { print $2; found = 0 }'); do
+otool -l "$reader" | sed -n 's/^ *path \(.*\) (offset [0-9]*)$/\1/p' | while IFS= read -r path; do
 	install_name_tool -delete_rpath "$path" "$reader"
 done
 install_name_tool -add_rpath @executable_path "$reader"

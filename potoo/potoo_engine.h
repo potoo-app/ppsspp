@@ -35,6 +35,7 @@ POTOO_EXPORT int32_t potoo_engine_api(void);
 //     scale: how many times the console's 480x272 it draws at, 0 for what the layer needs.
 //     filtering: auto, nearest, linear or best. frameSkip: frames left out for each one drawn, -1 as needed.
 //     speed: in percent. confirm: cross or circle, as games ask the console when they start.
+//     Without the file, or once it is gone, everything is as usual.
 //   The game's cheats, PSP/Cheats/<id>.ini on the memory stick, are followed too. Without the file cheats are off.
 //   groupServer: the address in the room that answers for the ad hoc server, "10.0.0.1". With it and a network
 //     the console's WLAN is on, and the game runs at 100% without cheats, as the others in the room do.
@@ -75,7 +76,8 @@ POTOO_EXPORT void potoo_engine_lan_stop(void);
 //   DISC_ID, TITLE, CATEGORY, DISC_VERSION, APP_VER: as the game's PARAM.SFO has them, where it does.
 //   titles: its names by the console's language number. icon, picture: whether it brings these.
 // The pictures are written to the folder art as icon.png and picture.png, when art isn't null. Returns the
-// length of the text, which is in out if that is less than size.
+// length of the text, which is in out if that is less than size. icon and picture are false when the
+// file could not be written.
 POTOO_EXPORT int32_t potoo_engine_read(const char *file, const char *art, char *out, int32_t size);
 
 // Writes the files an update or add-on puts into its game's folder on the memory stick. Returns 0 when all are there.
