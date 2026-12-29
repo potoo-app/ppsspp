@@ -15,6 +15,7 @@
 #include "Core/FileSystems/BlockDevices.h"
 #include "Core/FileSystems/ISOFileSystem.h"
 #include "Core/Loaders.h"
+#include "Core/Util/PkgUnpack.h"
 
 namespace {
 
@@ -88,11 +89,38 @@ const char *Kind(IdentifiedFileType type) {
 		return "video";
 	case IdentifiedFileType::PSP_ELF:
 		return "program";
-	case IdentifiedFileType::PSP_PKG:
-		return "update";
 	default:
 		return "unknown";
 	}
+}
+
+// An update brings a new executable for a disc, an add-on only files. A whole game sold as a package is neither.
+const char *DescribePackage(FileLoader *loader, json::JsonWriter *json) {
+	PkgReader reader;
+	std::string error;
+	if (!reader.Open(loader, &error)) {
+		return "unknown";
+	}
+	const PkgInfo &info = reader.Info();
+	bool installs = false;
+	for (const PkgItem &item : info.items) {
+		const std::string path = PkgItemInstallPath(item);
+		if (path == "EBOOT.PBP") {
+			return "unknown";
+		}
+		installs = installs || (!path.empty() && !item.IsDirectory() && item.dataSize > 0);
+	}
+	if (!installs) {
+		return "unknown";
+	}
+	json->writeString("DISC_ID", ReplaceInvalidUTF8(info.isGameUpdate ? info.discId : info.titleId));
+	json->writeString("TITLE", ReplaceInvalidUTF8(info.title));
+	if (!info.isGameUpdate) {
+		return "addon";
+	}
+	json->writeString("DISC_VERSION", ReplaceInvalidUTF8(info.discVersion));
+	json->writeString("APP_VER", ReplaceInvalidUTF8(info.appVer));
+	return "update";
 }
 
 void Write(const Path &folder, const char *name, const std::vector<u8> &data) {
@@ -118,6 +146,8 @@ std::string Describe(const std::string &file, const char *art) {
 		if (!ReadPBP(loader.get(), &contents)) {
 			kind = "unknown";
 		}
+	} else if (type == IdentifiedFileType::PSP_PKG) {
+		kind = DescribePackage(loader.get(), &json);
 	}
 	json.writeString("kind", kind);
 
@@ -155,4 +185,11 @@ int32_t potoo_engine_read(const char *file, const char *art, char *out, int32_t 
 		memcpy(out, text.c_str(), text.size() + 1);
 	}
 	return (int32_t)text.size();
+}
+
+int32_t potoo_engine_unpack(const char *file, const char *folder) {
+	std::unique_ptr<FileLoader> loader(ConstructFileLoader(Path(std::string(file))));
+	PkgReader reader;
+	std::string error;
+	return loader->Exists() && reader.Open(loader.get(), &error) && InstallPkg(reader, Path(std::string(folder)), nullptr, &error) ? 0 : 1;
 }

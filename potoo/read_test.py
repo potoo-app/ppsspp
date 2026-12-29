@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks what potoo-reader says about packages, discs and damaged files. Discs need genisoimage or xorrisofs.
+"""Checks what potoo-reader says about packages, discs and damaged files. Discs need genisoimage or xorrisofs, and pkgs openssl.
 
 read_test.py READER
 """
@@ -38,6 +38,31 @@ def pbp(about, program=b"\x7fELF" + bytes(60)):
         offsets.append(at)
         at += len(part)
     return b"\0PBP" + struct.pack("<I8I", 0x10000, *offsets) + b"".join(parts)
+
+
+def pkg(title_id, files):
+    """files: name -> (whether it is under the PSP key, data)."""
+    keys = {True: "07f2c68290b50d2c33818d709b60e62b", False: "2e7b71d7c9c9a14ea3221f188828b8f8"}
+    first = bytes(range(16))
+
+    def sealed(psp, at, data):
+        counter = (int.from_bytes(first, "big") + at // 16).to_bytes(16, "big").hex()
+        return subprocess.run(["openssl", "enc", "-aes-128-ctr", "-K", keys[psp], "-iv", counter], input=data.ljust((len(data) + 15) & ~15, b"\0"),
+                              capture_output=True, check=True).stdout
+
+    table, body, at = b"", b"", 32 * len(files)
+    for name, (psp, data) in files.items():
+        name = name.encode()
+        start = at + ((len(name) + 15) & ~15)
+        table += struct.pack(">IIQQBBBBI", at, len(name), start, len(data), 0x90 if psp else 0, 0, 0, 3, 0)
+        body += sealed(psp, at, name) + sealed(psp, start, data)
+        at = start + ((len(data) + 15) & ~15)
+    body = sealed(True, 0, table) + body
+    about = struct.pack(">III", 2, 4, 7) + struct.pack(">II", 6, len(title_id)) + title_id.encode()
+    start = 0x100 + ((len(about) + 15) & ~15)
+    header = b"\x7fPKG" + struct.pack(">HHIIIIQQQ", 0x8000, 2, 0x100, 2, 0, len(files), start + len(body), start, len(body))
+    header = (header.ljust(0x70, b"\0") + first).ljust(0xe7, b"\0") + b"\x01"
+    return header.ljust(0x100, b"\0") + about.ljust(start - 0x100, b"\0") + body
 
 
 def main():
@@ -81,6 +106,26 @@ def main():
             is_whole(read(disc), "disc")
             images.append(open(disc, "rb").read())
 
+        patch = pbp(sfo({"DISC_ID": "TEST00001", "TITLE": "Kite Lantern", "CATEGORY": "PG", "DISC_VERSION": "1.02", "APP_VER": "01.03"}))
+        store = (False, sfo({"TITLE": "Paper Kites", "CATEGORY": "PP", "TITLE_ID": "TEST00001"}))
+        update = pkg("TEST00001", {"PARAM.SFO": store, "USRDIR/CONTENT/PBOOT.PBP": (True, patch), "USRDIR/CONTENT/data/new.bin": (True, bytes(range(200)))})
+        said = read(write("update.pkg", update))
+        assert said["kind"] == "update" and said["DISC_ID"] == "TEST00001" and said["APP_VER"] == "01.03" and said["DISC_VERSION"] == "1.02", said
+        out = os.path.join(folder, "out")
+        assert subprocess.run([reader, "--unpack", os.path.join(folder, "update.pkg"), out], timeout=30).returncode == 0
+        assert open(os.path.join(out, "PBOOT.PBP"), "rb").read() == patch
+        assert open(os.path.join(out, "data/new.bin"), "rb").read() == bytes(range(200))
+        assert sorted(os.listdir(out)) == ["PBOOT.PBP", "data"]
+
+        addon = pkg("TEST00001", {"PARAM.SFO": store, "USRDIR/CONTENT/kites.edat": (True, b"kites"), "USRDIR/CONTENT/../../out.bin": (True, b"x")})
+        said = read(write("addon.pkg", addon))
+        assert said["kind"] == "addon" and said["DISC_ID"] == "TEST00001" and said["TITLE"] == "Paper Kites", said
+        assert subprocess.run([reader, "--unpack", os.path.join(folder, "addon.pkg"), os.path.join(folder, "more")], timeout=30).returncode == 0
+        assert os.listdir(os.path.join(folder, "more")) == ["kites.edat"] and not os.path.exists(os.path.join(folder, "out.bin"))
+        assert read(write("game.pkg", pkg("TEST00001", {"USRDIR/CONTENT/EBOOT.PBP": (True, whole)})))["kind"] == "unknown"
+        assert subprocess.run([reader, "--unpack", os.path.join(folder, "EBOOT.PBP"), out], timeout=30).returncode == 1
+        images += [update, addon]
+
         for name in ("cube", "blit"):
             said = read(os.path.join(ROOT, "pspautotests", "demos", name + ".pbp"))
             assert said["kind"] == "package" and said["TITLE"], said
@@ -94,7 +139,7 @@ def main():
             data = bytearray(chance.choice(images))
             for _ in range(chance.randrange(1, 40)):
                 data[chance.randrange(len(data))] = chance.randrange(256)
-            read(write("damaged%d" % (number % 2) + chance.choice((".iso", ".pbp", ".cso")), bytes(data[:chance.randrange(1, len(data))])))
+            read(write("damaged%d" % (number % 2) + chance.choice((".iso", ".pbp", ".cso", ".pkg")), bytes(data[:chance.randrange(1, len(data))])))
     print("reader: good" if maker else "reader: good, discs not checked")
 
 
