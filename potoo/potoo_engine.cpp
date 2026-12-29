@@ -20,6 +20,8 @@
 #include "Common/GPU/thin3d.h"
 #include "Common/Log/LogManager.h"
 #include "Common/Net/Resolve.h"
+#include "Common/StringUtils.h"
+#include "Common/System/Display.h"
 #include "Common/System/NativeApp.h"
 #include "Common/System/Request.h"
 #include "Common/System/System.h"
@@ -59,6 +61,8 @@ struct Options {
 	bool layer = false;
 	bool offscreen = false;
 	bool jit = false;
+	int scale = 0;
+	std::string language;
 };
 
 Options g_options;
@@ -76,6 +80,7 @@ bool g_paused;
 std::atomic<uint32_t> g_buttons{};
 std::atomic<float> g_stickX{};
 std::atomic<float> g_stickY{};
+std::atomic<uint64_t> g_size{};  // width << 32 | height, in pixels
 StereoResampler *g_resampler;
 std::mutex g_audioLock;
 
@@ -83,6 +88,24 @@ void Send(PotooEvent event, int64_t value, const char *text) {
 	if (g_callback) {
 		g_callback(g_callbackContext, event, value, text);
 	}
+}
+
+// PPSSPP's name for a language tag like "zh-Hant-TW", which is also how its table of the console's languages has it.
+std::string LanguageKey(std::string_view tag) {
+	if (startsWith(tag, "zh")) {
+		for (const char *part : {"Hant", "TW", "HK", "MO"}) {
+			if (tag.find(part) != tag.npos) {
+				return "zh_TW";
+			}
+		}
+		return "zh_CN";
+	}
+	for (const char *key : {"ja_JP", "fr_FR", "es_ES", "de_DE", "it_IT", "nl_NL", "pt_PT", "ru_RU", "ko_KR", "th_TH"}) {
+		if (tag.substr(0, tag.find_first_of("-_")) == std::string_view(key, 2)) {
+			return key;
+		}
+	}
+	return "en_US";
 }
 
 bool ReadOptions(const char *text) {
@@ -99,9 +122,11 @@ bool ReadOptions(const char *text) {
 	g_options.name = root.getStringOr("name", "");
 	g_options.groupServer = root.getStringOr("groupServer", "");
 	g_options.picture = root.getStringOr("picture", "");
+	g_options.language = LanguageKey(root.getStringOr("language", ""));
 	g_options.layer = root.getBoolOr("layer", false);
 	g_options.offscreen = root.getBoolOr("offscreen", false);
 	g_options.jit = root.getBoolOr("jit", false);
+	g_options.scale = std::clamp(root.getInt("scale", 0), 0, 10);
 	return !g_options.game.empty() && !g_options.assets.empty() && !g_options.memory.empty() && !g_options.data.empty();
 }
 
@@ -113,6 +138,9 @@ void Configure() {
 	g_Config.bFirstRun = false;
 	g_Config.bSoftwareRendering = !(g_options.layer || g_options.offscreen);
 	g_Config.bEnableSound = true;
+	g_Config.iInternalResolution = g_options.scale;
+	g_Config.iLanguage = -1;  // By sLanguageIni.
+	g_Config.sLanguageIni = g_options.language;
 	g_Config.iCpuCore = (int)(g_options.jit ? CPUCore::JIT : CPUCore::IR_INTERPRETER);
 	if (!g_options.mac.empty()) {
 		g_Config.sMACAddress = g_options.mac;
@@ -158,6 +186,24 @@ GraphicsContext *MakeGraphics(std::string *error) {
 	}
 #endif
 	return new NullGraphicsContext();
+}
+
+// Takes the layer's size when it has changed. Between frames only.
+void TakeSize(GraphicsContext *graphics) {
+	const uint64_t size = g_size;
+	CoreParameter &parameter = PSP_CoreParameter();
+	const int width = (int)(size >> 32), height = (int)(uint32_t)size;
+	if (width <= 0 || height <= 0 || (width == parameter.pixelWidth && height == parameter.pixelHeight)) {
+		return;
+	}
+	parameter.pixelWidth = width;
+	parameter.pixelHeight = height;
+	g_display.Recalculate(width, height, 1.0f, 1.0f, 1.0f);
+	graphics->Resize();
+	if (gpu) {
+		gpu->NotifyDisplayResized();
+		gpu->NotifyRenderResized(g_Config.GetDisplayLayoutConfig(DeviceOrientation::Landscape));
+	}
 }
 
 void BeginFrame(Draw::DrawContext *draw) {
@@ -217,8 +263,10 @@ void Play(GraphicsContext *graphics) {
 	parameter.renderScaleFactor = 1;
 	parameter.renderWidth = 480;
 	parameter.renderHeight = 272;
-	parameter.pixelWidth = 480;
-	parameter.pixelHeight = 272;
+	const uint64_t size = g_options.layer ? g_size.load() : 0;
+	parameter.pixelWidth = size >> 32 ? (int)(size >> 32) : 480;
+	parameter.pixelHeight = (uint32_t)size ? (int)(uint32_t)size : 272;
+	g_display.Recalculate(parameter.pixelWidth, parameter.pixelHeight, 1.0f, 1.0f, 1.0f);
 
 	std::string error;
 	if (!PSP_InitStart(parameter)) {
@@ -249,14 +297,21 @@ void Play(GraphicsContext *graphics) {
 			EndFrame(draw);
 			g_frameTiming.PostSubmit();
 			Send(POTOO_EVENT_FRAME, ++frames, nullptr);
+			if (g_options.layer) {
+				TakeSize(graphics);
+			}
 			BeginFrame(draw);
 		}
 	}
+	const bool quit = !g_ending;
 	EndFrame(draw);
 	if (!g_options.picture.empty()) {
 		SavePicture();
 	}
 	PSP_Shutdown(true);
+	if (quit) {
+		Send(POTOO_EVENT_QUIT, 0, nullptr);
+	}
 }
 
 void Run() {
@@ -329,6 +384,10 @@ void potoo_engine_set_layer(void *layer) {
 	g_layer = layer;
 }
 
+void potoo_engine_resize(int32_t width, int32_t height) {
+	g_size = width > 0 && height > 0 ? (uint64_t)width << 32 | (uint32_t)height : 0;
+}
+
 void potoo_engine_input(uint32_t buttons, float x, float y) {
 	g_buttons = buttons;
 	g_stickX = std::clamp(x, -1.0f, 1.0f);
@@ -364,6 +423,7 @@ void potoo_engine_end(void) {
 	PotooLanStop();
 	g_thread.join();
 	g_layer = nullptr;
+	g_size = 0;
 	g_hasNetwork = false;
 	g_started = false;
 	Send(POTOO_EVENT_ENDED, 0, nullptr);
@@ -400,7 +460,17 @@ std::string NativeLoadSecret(std::string_view) { return ""; }
 void System_LaunchUrl(LaunchUrlType, std::string_view) {}
 std::string System_GetProperty(SystemProperty) { return ""; }
 std::vector<std::string> System_GetPropertyStringVec(SystemProperty) { return {}; }
-float System_GetPropertyFloat(SystemProperty) { return -1.0f; }
+float System_GetPropertyFloat(SystemProperty prop) {
+	switch (prop) {
+	case SYSPROP_DISPLAY_SAFE_INSET_LEFT:
+	case SYSPROP_DISPLAY_SAFE_INSET_RIGHT:
+	case SYSPROP_DISPLAY_SAFE_INSET_TOP:
+	case SYSPROP_DISPLAY_SAFE_INSET_BOTTOM:
+		return 0.0f;  // The layer is already where it may be.
+	default:
+		return -1.0f;
+	}
+}
 int64_t System_GetPropertyInt(SystemProperty prop) {
 	return prop == SYSPROP_AUDIO_SAMPLE_RATE ? 48000 : -1;
 }

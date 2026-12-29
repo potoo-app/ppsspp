@@ -18,6 +18,7 @@ typedef enum {
 	POTOO_EVENT_OUTPUT = 3,       // The program printed something. text: what.
 	POTOO_EVENT_FAILED = 4,       // The game could not start. text: why.
 	POTOO_EVENT_ENDED = 5,        // Everything is stopped and freed. Always the last event.
+	POTOO_EVENT_QUIT = 6,         // The game quit by itself. potoo_engine_end is still to be called.
 } PotooEvent;
 
 // Called from the engine's own thread, except ENDED, which comes from the caller of potoo_engine_end.
@@ -29,6 +30,8 @@ POTOO_EXPORT int32_t potoo_engine_api(void);
 // Starts a game. config is a JSON object:
 //   game, assets, memory, data: paths. layer: use the Metal layer given to potoo_engine_set_layer.
 //   jit: whether code may be generated. mac: the console's network address, name: its player's name.
+//   language: the player's, as "de" or "zh-Hant-TW", for games that ask the console.
+//   scale: how many times the console's 480x272 it draws at, 0 for what the layer needs.
 //   groupServer: the address in the room that answers for the ad hoc server, "10.0.0.1".
 //   offscreen: draw without a layer, picture: where to save the last picture when the game ends. For tests.
 // One game at a time. After ENDED the same loaded copy can start another.
@@ -36,6 +39,9 @@ POTOO_EXPORT bool potoo_engine_start(const char *config, PotooEventCallback call
 
 // The CAMetalLayer to draw into, before start.
 POTOO_EXPORT void potoo_engine_set_layer(void *layer);
+
+// The layer's size in pixels, before start and whenever it changes. The layer has its new bounds by then.
+POTOO_EXPORT void potoo_engine_resize(int32_t width, int32_t height);
 
 // Buttons held now, as the PSP numbers them, and the stick from -1 to 1.
 POTOO_EXPORT void potoo_engine_input(uint32_t buttons, float x, float y);
