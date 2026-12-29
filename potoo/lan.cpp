@@ -39,6 +39,12 @@ const size_t FRAME_HEADER = 5;
 // The most a side sends ahead of what the other has read.
 const size_t PTP_WINDOW = 64 * 1024;
 const size_t PDP_QUEUE = 256 * 1024;
+const size_t PDP_COUNT = 4096;
+// What the ad hoc server may have said that its client hasn't read yet.
+const size_t RAW_QUEUE = 256 * 1024;
+const size_t WAITING_COUNT = 64;
+// Datagrams the host is too slow for are lost past this.
+const size_t OUTGOING_QUEUE = 1024 * 1024;
 const auto CONNECT_LIMIT = std::chrono::seconds(5);
 
 struct Stream {
@@ -48,6 +54,7 @@ struct Stream {
 	bool closed = false;
 	Bytes incoming;  // not yet a whole frame, or the raw bytes
 	std::deque<Bytes> blocks;
+	size_t blockBytes = 0;
 	size_t unread = 0;  // sent and not yet read by the other side
 	std::shared_ptr<Stream> self;  // the other end, for a console that connects to itself
 	SceNetEtherAddr peer{};
@@ -75,6 +82,16 @@ struct Listener {
 
 typedef std::shared_ptr<Stream> StreamRef;
 
+// A call to the host that is still to be made.
+struct Outgoing {
+	enum Kind { DATAGRAM, OPEN, SEND, CLOSE } kind;
+	uint32_t stream = 0;
+	uint16_t fromPort = 0;
+	uint32_t to = 0;
+	uint16_t toPort = 0;
+	Bytes data;
+};
+
 std::mutex g_lock;
 std::condition_variable g_changed;
 PotooLan g_lan{};
@@ -83,6 +100,52 @@ uint32_t g_nextStream = 1;
 std::map<uint32_t, StreamRef> g_streams;
 std::vector<Pdp *> g_pdps;
 std::vector<Listener *> g_listeners;
+std::deque<Outgoing> g_outgoing;
+size_t g_outgoingBytes;
+bool g_passing;
+
+void Queue(Outgoing outgoing) {
+	g_outgoingBytes += outgoing.data.size();
+	g_outgoing.push_back(std::move(outgoing));
+}
+
+// Makes the queued calls without g_lock, as the host may hold a lock of its own or call right back. One
+// thread at a time does it, for all of them, so they keep their order.
+void PassOn(std::unique_lock<std::mutex> &guard) {
+	if (g_passing) {
+		return;
+	}
+	g_passing = true;
+	while (!g_outgoing.empty()) {
+		const Outgoing next = std::move(g_outgoing.front());
+		g_outgoing.pop_front();
+		g_outgoingBytes -= next.data.size();
+		const PotooLan lan = g_lan;
+		guard.unlock();
+		switch (next.kind) {
+		case Outgoing::DATAGRAM:
+			lan.datagram(lan.context, next.fromPort, next.to, next.toPort, next.data.data(), (int32_t)next.data.size());
+			break;
+		case Outgoing::OPEN:
+			lan.open(lan.context, next.stream, next.fromPort, next.to, next.toPort);
+			break;
+		case Outgoing::SEND:
+			lan.send(lan.context, next.stream, next.data.data(), (int32_t)next.data.size());
+			break;
+		case Outgoing::CLOSE:
+			lan.close(lan.context, next.stream);
+			break;
+		}
+		guard.lock();
+	}
+	g_passing = false;
+}
+
+// Holds g_lock, then passes on what was queued meanwhile.
+struct SendingGuard {
+	std::unique_lock<std::mutex> lock{g_lock};
+	~SendingGuard() { PassOn(lock); }
+};
 
 bool SameMac(const SceNetEtherAddr &a, const void *b) {
 	return memcmp(a.data, b, sizeof(a.data)) == 0;
@@ -90,7 +153,11 @@ bool SameMac(const SceNetEtherAddr &a, const void *b) {
 
 StreamRef MakeStream() {
 	auto stream = std::make_shared<Stream>();
-	stream->id = g_nextStream++;
+	do {
+		// The ad hoc server client keeps it in an int and takes 0 and less for a failure.
+		stream->id = g_nextStream;
+		g_nextStream = g_nextStream % 0x7FFFFFFF + 1;
+	} while (g_streams.count(stream->id));
 	g_streams[stream->id] = stream;
 	return stream;
 }
@@ -107,13 +174,12 @@ Bytes MakeFrame(Frame type, uint32_t length, const void *data) {
 
 void Take(Stream &stream, const void *data, size_t length);
 
-// Everything below that sends is called with g_lock held, so what a stream sends keeps its order.
 void SendFrame(Stream &stream, Frame type, uint32_t length, const void *data = nullptr) {
-	const Bytes frame = MakeFrame(type, length, data);
+	Bytes frame = MakeFrame(type, length, data);
 	if (stream.self) {
 		Take(*stream.self, frame.data(), frame.size());
 	} else if (g_open && !stream.closed) {
-		g_lan.send(g_lan.context, stream.id, frame.data(), (int32_t)frame.size());
+		Queue({Outgoing::SEND, stream.id, 0, 0, 0, std::move(frame)});
 	}
 }
 
@@ -121,6 +187,7 @@ void Take(Stream &stream, const void *data, size_t length) {
 	const uint8_t *bytes = (const uint8_t *)data;
 	stream.incoming.insert(stream.incoming.end(), bytes, bytes + length);
 	if (stream.raw) {
+		stream.closed = stream.closed || stream.incoming.size() > RAW_QUEUE;
 		return;
 	}
 	size_t at = 0;
@@ -129,7 +196,8 @@ void Take(Stream &stream, const void *data, size_t length) {
 		memcpy(&size, &stream.incoming[at + 1], sizeof(size));
 		const uint8_t type = stream.incoming[at];
 		if (type == FRAME_DATA) {
-			if (size > AEMU_POSTOFFICE_PTP_BLOCK_MAX) {
+			// A side that sends on without being read isn't keeping to the window.
+			if (size > AEMU_POSTOFFICE_PTP_BLOCK_MAX || stream.blockBytes + size > PTP_WINDOW + AEMU_POSTOFFICE_PTP_BLOCK_MAX || stream.blocks.size() >= PTP_WINDOW) {
 				stream.closed = true;
 				break;
 			}
@@ -138,11 +206,15 @@ void Take(Stream &stream, const void *data, size_t length) {
 			}
 			const auto start = stream.incoming.begin() + at + FRAME_HEADER;
 			stream.blocks.emplace_back(start, start + size);
+			stream.blockBytes += size;
 			at += size;
 		} else if (type == FRAME_TAKEN) {
 			stream.unread -= std::min<size_t>(stream.unread, size);
-		} else {
+		} else if (type == FRAME_ACCEPTED) {
 			stream.accepted = true;
+		} else {
+			stream.closed = true;
+			break;
 		}
 		at += FRAME_HEADER;
 	}
@@ -156,7 +228,7 @@ void Close(const StreamRef &stream) {
 		stream->self->self = nullptr;
 		stream->self = nullptr;
 	} else if (g_open && !stream->closed) {
-		g_lan.close(g_lan.context, stream->id);
+		Queue({Outgoing::CLOSE, stream->id});
 	}
 	stream->closed = true;
 	g_changed.notify_all();
@@ -213,15 +285,17 @@ StreamRef Find(uint32_t id) {
 void PotooLanStart(const PotooLan *lan) {
 	std::lock_guard<std::mutex> guard(g_lock);
 	g_streams.clear();
-	if (lan) {
-		g_lan = *lan;
-		g_open = true;
-	}
+	g_outgoing.clear();
+	g_outgoingBytes = 0;
+	g_lan = lan ? *lan : PotooLan{};
+	g_open = lan != nullptr;
 }
 
 void PotooLanStop() {
 	std::lock_guard<std::mutex> guard(g_lock);
 	g_open = false;
+	g_outgoing.clear();
+	g_outgoingBytes = 0;
 	for (auto &stream : g_streams) {
 		stream.second->closed = true;
 	}
@@ -229,9 +303,12 @@ void PotooLanStop() {
 }
 
 void PotooLanDatagram(uint32_t from, uint16_t fromPort, uint16_t toPort, const void *data, int32_t length) {
+	if (length < 0 || length > AEMU_POSTOFFICE_PDP_BLOCK_MAX || (length && !data)) {
+		return;
+	}
 	std::lock_guard<std::mutex> guard(g_lock);
 	for (Pdp *pdp : g_pdps) {
-		if (pdp->port == toPort && length >= 0 && length <= AEMU_POSTOFFICE_PDP_BLOCK_MAX && pdp->bytes + length <= PDP_QUEUE) {
+		if (pdp->port == toPort && pdp->bytes + length <= PDP_QUEUE && pdp->datagrams.size() < PDP_COUNT) {
 			const uint8_t *bytes = (const uint8_t *)data;
 			pdp->datagrams.push_back({from, false, fromPort, Bytes(bytes, bytes + length)});
 			pdp->bytes += length;
@@ -246,7 +323,7 @@ uint32_t PotooLanAccept(uint32_t from, uint16_t fromPort, uint16_t toPort) {
 	}
 	std::lock_guard<std::mutex> guard(g_lock);
 	Listener *listener = FindListener(toPort, nullptr);
-	if (!g_open || !listener) {
+	if (!g_open || !listener || listener->waiting.size() >= WAITING_COUNT) {
 		return 0;
 	}
 	StreamRef stream = MakeStream();
@@ -259,7 +336,7 @@ uint32_t PotooLanAccept(uint32_t from, uint16_t fromPort, uint16_t toPort) {
 bool PotooLanReceive(uint32_t id, const void *data, int32_t length) {
 	std::lock_guard<std::mutex> guard(g_lock);
 	StreamRef stream = Find(id);
-	if (!stream || stream->closed) {
+	if (!stream || stream->closed || length < 0 || (length && !data)) {
 		return false;
 	}
 	Take(*stream, data, length);
@@ -310,7 +387,7 @@ void pdp_delete(void *handle) {
 }
 
 int pdp_send(void *handle, const char *mac, int port, const char *data, int length, bool) {
-	if (length > AEMU_POSTOFFICE_PDP_BLOCK_MAX) {
+	if (length < 0 || length > AEMU_POSTOFFICE_PDP_BLOCK_MAX) {
 		return AEMU_POSTOFFICE_CLIENT_OUT_OF_MEMORY;
 	}
 	const bool own = IsLocal(mac);
@@ -318,17 +395,17 @@ int pdp_send(void *handle, const char *mac, int port, const char *data, int leng
 	if (!own && !AddressOf(mac, &to)) {
 		return AEMU_POSTOFFICE_CLIENT_OK;
 	}
-	std::lock_guard<std::mutex> guard(g_lock);
+	SendingGuard guard;
 	const uint16_t from = ((Pdp *)handle)->port;
 	if (own) {
 		for (Pdp *pdp : g_pdps) {
-			if (pdp->port == port && pdp->bytes + length <= PDP_QUEUE) {
+			if (pdp->port == port && pdp->bytes + length <= PDP_QUEUE && pdp->datagrams.size() < PDP_COUNT) {
 				pdp->datagrams.push_back({0, true, from, Bytes(data, data + length)});
 				pdp->bytes += length;
 			}
 		}
-	} else if (g_open) {
-		g_lan.datagram(g_lan.context, from, to, (uint16_t)port, data, length);
+	} else if (g_open && g_outgoingBytes + length <= OUTGOING_QUEUE) {
+		Queue({Outgoing::DATAGRAM, 0, from, to, (uint16_t)port, Bytes(data, data + length)});
 	}
 	return g_open ? AEMU_POSTOFFICE_CLIENT_OK : AEMU_POSTOFFICE_CLIENT_SESSION_DEAD;
 }
@@ -408,7 +485,7 @@ void *ptp_listen_v6(const struct aemu_postoffice_sock6_addr *, const char *, int
 }
 
 void *ptp_accept(void *handle, char *mac, int *port, bool, bool, bool (*)(void *), void *, int *state) {
-	std::lock_guard<std::mutex> guard(g_lock);
+	SendingGuard guard;
 	Listener *listener = (Listener *)handle;
 	while (!listener->waiting.empty()) {
 		StreamRef stream = listener->waiting.front();
@@ -435,7 +512,8 @@ void *ptp_connect_v4(const struct aemu_postoffice_sock_addr *, const char *mac, 
 	if (!own && !AddressOf(toMac, &to)) {
 		return nullptr;
 	}
-	std::unique_lock<std::mutex> guard(g_lock);
+	SendingGuard sending;
+	std::unique_lock<std::mutex> &guard = sending.lock;
 	if (!g_open) {
 		return nullptr;
 	}
@@ -453,7 +531,8 @@ void *ptp_connect_v4(const struct aemu_postoffice_sock_addr *, const char *mac, 
 		listener->waiting.push_back(stream->self);
 	} else {
 		stream = MakeStream();
-		g_lan.open(g_lan.context, stream->id, (uint16_t)port, to, (uint16_t)toPort);
+		Queue({Outgoing::OPEN, stream->id, (uint16_t)port, to, (uint16_t)toPort});
+		PassOn(guard);
 	}
 	const auto limit = std::chrono::steady_clock::now() + CONNECT_LIMIT;
 	while (!stream->accepted && !stream->closed && g_open && std::chrono::steady_clock::now() < limit && !(abort && abort(abortContext))) {
@@ -473,9 +552,9 @@ void *ptp_connect_v6(const struct aemu_postoffice_sock6_addr *, const char *, in
 }
 
 int ptp_send(void *handle, const char *data, int length, bool) {
-	std::lock_guard<std::mutex> guard(g_lock);
+	SendingGuard guard;
 	Stream &stream = *Ref(handle);
-	if (length > AEMU_POSTOFFICE_PTP_BLOCK_MAX) {
+	if (length < 0 || length > AEMU_POSTOFFICE_PTP_BLOCK_MAX) {
 		return AEMU_POSTOFFICE_CLIENT_OUT_OF_MEMORY;
 	}
 	if (stream.closed) {
@@ -490,7 +569,7 @@ int ptp_send(void *handle, const char *data, int length, bool) {
 }
 
 int ptp_recv(void *handle, char *data, int *length, bool) {
-	std::lock_guard<std::mutex> guard(g_lock);
+	SendingGuard guard;
 	Stream &stream = *Ref(handle);
 	if (stream.blocks.empty()) {
 		return stream.closed ? AEMU_POSTOFFICE_CLIENT_SESSION_DEAD : AEMU_POSTOFFICE_CLIENT_SESSION_WOULD_BLOCK;
@@ -505,18 +584,19 @@ int ptp_recv(void *handle, char *data, int *length, bool) {
 		memcpy(data, block.data(), *length);
 	}
 	stream.blocks.pop_front();
+	stream.blockBytes -= *length;
 	SendFrame(stream, FRAME_TAKEN, *length);
 	return AEMU_POSTOFFICE_CLIENT_OK;
 }
 
 void ptp_close(void *handle) {
-	std::lock_guard<std::mutex> guard(g_lock);
+	SendingGuard guard;
 	Close(Ref(handle));
 	delete (StreamRef *)handle;
 }
 
 void ptp_listen_close(void *handle) {
-	std::lock_guard<std::mutex> guard(g_lock);
+	SendingGuard guard;
 	Listener *listener = (Listener *)handle;
 	for (const StreamRef &stream : listener->waiting) {
 		Close(stream);
@@ -558,18 +638,18 @@ bool ptp_listen_is_dead(void *) {
 // The socket calls under the ad hoc server client.
 
 int native_connect_tcp_sock(const struct aemu_postoffice_sock_addr *to, const struct aemu_postoffice_sock_addr *, const struct aemu_postoffice_sock6_addr *, const struct aemu_postoffice_sock6_addr *, bool (*)(void *), void *) {
-	std::lock_guard<std::mutex> guard(g_lock);
+	SendingGuard guard;
 	if (!g_open || !to) {
 		return -1;
 	}
 	StreamRef stream = MakeStream();
 	stream->raw = true;
-	g_lan.open(g_lan.context, stream->id, 0, ntohl(to->addr), ntohs(to->port));
+	Queue({Outgoing::OPEN, stream->id, 0, ntohl(to->addr), ntohs(to->port)});
 	return (int)stream->id;
 }
 
 int native_close_tcp_sock(int id) {
-	std::lock_guard<std::mutex> guard(g_lock);
+	SendingGuard guard;
 	if (StreamRef stream = Find(id)) {
 		Close(stream);
 	}
@@ -577,19 +657,19 @@ int native_close_tcp_sock(int id) {
 }
 
 int native_send(int id, const char *data, int length) {
-	std::lock_guard<std::mutex> guard(g_lock);
+	SendingGuard guard;
 	StreamRef stream = Find(id);
-	if (!stream || stream->closed || !g_open) {
+	if (!stream || stream->closed || !g_open || length < 0) {
 		return -1;  // the only error its caller stops at
 	}
-	g_lan.send(g_lan.context, stream->id, data, length);
+	Queue({Outgoing::SEND, stream->id, 0, 0, 0, Bytes(data, data + length)});
 	return length;
 }
 
 int native_peek(int id, char *data, int length) {
 	std::lock_guard<std::mutex> guard(g_lock);
 	StreamRef stream = Find(id);
-	if (!stream) {
+	if (!stream || length < 0) {
 		return -1;
 	}
 	const int count = std::min(length, (int)stream->incoming.size());

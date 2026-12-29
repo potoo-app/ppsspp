@@ -7,7 +7,8 @@ extern "C" {
 #endif
 
 // The room's network, as the engine reaches it. Addresses and ports are in host byte order. The calls
-// come from any thread and must not wait.
+// come from any thread, in order and one at a time, may call back into the engine and must not wait. The last
+// can come until potoo_engine_end returns.
 typedef struct PotooLan {
 	void *context;
 	void (*datagram)(void *context, uint16_t fromPort, uint32_t to, uint16_t toPort, const void *data, int32_t length);

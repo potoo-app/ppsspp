@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <unistd.h>
 #include <unordered_map>
 
 #include "potoo/lan_socket.h"
@@ -53,7 +54,11 @@ bool JoinRoom(const char *path) {
 		return false;
 	}
 	const int room = socket(AF_UNIX, SOCK_STREAM, 0);
-	if (room < 0 || connect(room, (const sockaddr *)&address, sizeof(address)) != 0) {
+	if (room < 0) {
+		return false;
+	}
+	if (connect(room, (const sockaddr *)&address, sizeof(address)) != 0) {
+		close(room);
 		return false;
 	}
 	const PotooLan lan = PotooLanOverSocket(room);
@@ -247,8 +252,10 @@ static void Event(void *context, int32_t event, int64_t value, const char *text)
 	} else if (event == POTOO_EVENT_FAILED) {
 		printf("failed: %s\n", text ? text : "");
 		fflush(stdout);
-		app.status = 1;
-		OnMain(^{ [NSApp terminate:nil]; });
+		OnMain(^{
+			app.status = 1;
+			[NSApp terminate:nil];
+		});
 	} else if (event == POTOO_EVENT_QUIT) {
 		OnMain(^{ [NSApp terminate:nil]; });
 	}
@@ -370,14 +377,18 @@ static void Event(void *context, int32_t event, int64_t value, const char *text)
 	_awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated | NSActivityIdleDisplaySleepDisabled reason:@"playing"];
 
 	potoo_engine_set_layer((__bridge void *)_view.metal);
-	NSString *room = _options[@"lan"];
-	if (room && !([room isKindOfClass:NSString.class] && JoinRoom(room.fileSystemRepresentation))) {
+	id room = _options[@"lan"];
+	if (room == NSNull.null) {
+		room = nil;
+	}
+	if (room && !([room isKindOfClass:NSString.class] && JoinRoom([room fileSystemRepresentation]))) {
 		Say("failed: the room can't be reached");
 		Say("ended");
 		exit(1);
 	}
 	if (!potoo_engine_start(_config.UTF8String, Event, (__bridge void *)self)) {
 		Say("failed: the configuration can't be used");
+		Say("ended");
 		exit(2);
 	}
 	if (room) {
@@ -409,6 +420,7 @@ static void Event(void *context, int32_t event, int64_t value, const char *text)
 	}
 	_ending = YES;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		PotooLanLeave();
 		potoo_engine_end();
 		OnMain(^{
 			if (self->_audio) {

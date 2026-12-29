@@ -20,7 +20,9 @@ struct PotooLanEngine {
 	void (*stop)();
 };
 
-// What the engine reaches the room with. socket is connected.
+// What the engine reaches the room with, once in a process. socket is connected.
 PotooLan PotooLanOverSocket(int socket);
 // Passes on what arrives, on a thread of its own. Call it once the engine has the network.
 void PotooLanListen(const PotooLanEngine &engine);
+// Ends both ways once, before the engine ends. What the engine still sends goes nowhere.
+void PotooLanLeave();
