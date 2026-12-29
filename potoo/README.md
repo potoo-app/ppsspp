@@ -14,4 +14,4 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON
 ninja -C build potoo-ppsspp
 ```
 
-For an iPhone or iPad, add `-DCMAKE_TOOLCHAIN_FILE=cmake/Toolchains/ios.cmake -DIOS_PLATFORM=OS -DIOS_APP_STORE=ON`.
+On Linux, add `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`. For an iPhone or iPad, add `-DCMAKE_TOOLCHAIN_FILE=cmake/Toolchains/ios.cmake -DIOS_PLATFORM=OS -DIOS_APP_STORE=ON`.

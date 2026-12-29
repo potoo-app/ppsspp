@@ -34,7 +34,7 @@ jobs:
           restore-keys: potoo-linux-
       - run: sudo apt-get install -y ccache
       - run: |
-          cmake -S . -B build-potoo -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON -DHEADLESS=ON -DHEADLESS_CROSS=ON -DUSING_X11_VULKAN=OFF \
+          cmake -S . -B build-potoo -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON -DHEADLESS=ON -DHEADLESS_CROSS=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DUSING_X11_VULKAN=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           ninja -C build-potoo potoo-ppsspp potoo-rounds potoo-lan-headless potoo-reader
       - name: reading files
