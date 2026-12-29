@@ -466,6 +466,10 @@ void potoo_engine_lan_closed(uint32_t stream) {
 	PotooLanClosed(stream);
 }
 
+void potoo_engine_lan_stop(void) {
+	PotooLanStop();
+}
+
 // What PPSSPP asks of the program around it.
 void NativeFrame(GraphicsContext *) {}
 void NativeResized() {}

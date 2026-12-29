@@ -43,7 +43,7 @@ static void TakeSettings(const std::string &text) {
 	g_Config.bAutoFrameSkip = skip < 0;
 	g_Config.iFrameSkip = std::clamp(skip < 0 ? 1 : skip, 0, 8);
 	g_Config.iButtonPreference = root.getStringOr("confirm", "cross") == std::string("circle") ? PSP_SYSTEMPARAM_BUTTON_CIRCLE : PSP_SYSTEMPARAM_BUTTON_CROSS;
-	g_Config.iAltSpeedPercent1 = std::clamp(root.getInt("speed", 100), 25, 1000);
+	g_Config.iAltSpeedPercent1 = g_Config.bEnableWlan ? 100 : std::clamp(root.getInt("speed", 100), 25, 1000);
 	PSP_CoreParameter().fpsLimit = g_Config.iAltSpeedPercent1 == 100 ? FPSLimit::NORMAL : FPSLimit::CUSTOM1;
 
 	if (gpu) {
@@ -70,7 +70,7 @@ void PotooFollower::Look() {
 	const Stamp stamp = StampOf(GetSysDirectory(DIRECTORY_CHEATS) / (game + ".ini"));
 	if (stamp != cheatsStamp_) {
 		cheatsStamp_ = stamp;
-		g_Config.bEnableCheats = !stamp.empty();
+		g_Config.bEnableCheats = !stamp.empty() && !g_Config.bEnableWlan;
 		g_Config.bReloadCheats = true;
 	}
 }

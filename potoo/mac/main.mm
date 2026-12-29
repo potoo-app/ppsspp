@@ -1,6 +1,7 @@
 // The Mac app Potoo starts for a game: PPSSPP <config.json>
 // The file is what potoo_engine_start takes, plus
 //   fullScreen: whether it opens that way. sound: off when false.
+//   lan: the socket Potoo answers for the room's network on, see lan_socket.h.
 // It prints "first frame" when the game shows its first picture and "ended" when everything is saved and stopped.
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -9,8 +10,11 @@
 #import <QuartzCore/QuartzCore.h>
 
 #include <cstdio>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unordered_map>
 
+#include "potoo/lan_socket.h"
 #include "potoo/potoo_engine.h"
 
 namespace {
@@ -40,6 +44,21 @@ const std::unordered_map<uint16_t, Direction> kStick = {
 void Say(const char *text) {
 	puts(text);
 	fflush(stdout);
+}
+
+bool JoinRoom(const char *path) {
+	sockaddr_un address = {};
+	address.sun_family = AF_UNIX;
+	if (strlcpy(address.sun_path, path, sizeof(address.sun_path)) >= sizeof(address.sun_path)) {
+		return false;
+	}
+	const int room = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (room < 0 || connect(room, (const sockaddr *)&address, sizeof(address)) != 0) {
+		return false;
+	}
+	const PotooLan lan = PotooLanOverSocket(room);
+	potoo_engine_lan(&lan);
+	return true;
 }
 
 // Quitting waits in a nested run loop, where the main dispatch queue may be stuck behind the block that asked to quit.
@@ -351,9 +370,18 @@ static void Event(void *context, int32_t event, int64_t value, const char *text)
 	_awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated | NSActivityIdleDisplaySleepDisabled reason:@"playing"];
 
 	potoo_engine_set_layer((__bridge void *)_view.metal);
+	NSString *room = _options[@"lan"];
+	if (room && !([room isKindOfClass:NSString.class] && JoinRoom(room.fileSystemRepresentation))) {
+		Say("failed: the room can't be reached");
+		Say("ended");
+		exit(1);
+	}
 	if (!potoo_engine_start(_config.UTF8String, Event, (__bridge void *)self)) {
 		Say("failed: the configuration can't be used");
 		exit(2);
+	}
+	if (room) {
+		PotooLanListen({potoo_engine_lan_datagram, potoo_engine_lan_accept, potoo_engine_lan_receive, potoo_engine_lan_closed, potoo_engine_lan_stop});
 	}
 	if (![_options[@"sound"] isEqual:@NO]) {
 		[self startSound];

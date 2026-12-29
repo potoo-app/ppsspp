@@ -131,6 +131,8 @@ def expected_to_pass():
 
 async def run(args, test):
     roles = sorted((f[len(test) + 1:-4] for f in os.listdir(TESTS) if f.startswith(test + "_") and f.endswith(".prx")), key=lambda r: (r != "host", r))
+    if len(roles) < 2:
+        raise SystemExit("no pair test is called " + test)
     hub = Hub(args.delay, args.loss, SERVER_PORT)
     server = await asyncio.start_server(hub.seat, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]

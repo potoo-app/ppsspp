@@ -36,7 +36,8 @@ POTOO_EXPORT int32_t potoo_engine_api(void);
 //     filtering: auto, nearest, linear or best. frameSkip: frames left out for each one drawn, -1 as needed.
 //     speed: in percent. confirm: cross or circle, as games ask the console when they start.
 //   The game's cheats, PSP/Cheats/<id>.ini on the memory stick, are followed too. Without the file cheats are off.
-//   groupServer: the address in the room that answers for the ad hoc server, "10.0.0.1".
+//   groupServer: the address in the room that answers for the ad hoc server, "10.0.0.1". With it and a network
+//     the console's WLAN is on, and the game runs at 100% without cheats, as the others in the room do.
 //   offscreen: draw without a layer, picture: where to save the last picture when the game ends. For tests.
 // One game at a time. After ENDED the same loaded copy can start another.
 POTOO_EXPORT bool potoo_engine_start(const char *config, PotooEventCallback callback, void *context);
@@ -66,6 +67,8 @@ POTOO_EXPORT uint32_t potoo_engine_lan_accept(uint32_t from, uint16_t from_port,
 // Bytes on a stream. False once the engine has ended it.
 POTOO_EXPORT bool potoo_engine_lan_receive(uint32_t stream, const void *data, int32_t length);
 POTOO_EXPORT void potoo_engine_lan_closed(uint32_t stream);
+// The room is gone. Everything the game does on the network fails from now on.
+POTOO_EXPORT void potoo_engine_lan_stop(void);
 
 // Says what a file is, as a JSON object, without starting it. Call it while no game runs.
 //   kind: disc, package (a PBP), program (a bare executable), update, ps1, video or unknown.
