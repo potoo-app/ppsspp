@@ -26,7 +26,7 @@ jobs:
       - name: dependencies
         run: |
           sudo apt-get update -y -qq
-          sudo apt-get install -y ninja-build libgl1-mesa-dev libglu1-mesa-dev libfontconfig1-dev
+          sudo apt-get install -y ninja-build libgl1-mesa-dev libglu1-mesa-dev libfontconfig1-dev genisoimage
       - uses: actions/cache@v5
         with:
           path: ~/.cache/ccache
@@ -36,7 +36,9 @@ jobs:
       - run: |
           cmake -S . -B build-potoo -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON -DHEADLESS=ON -DHEADLESS_CROSS=ON -DUSING_X11_VULKAN=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ninja -C build-potoo potoo-ppsspp potoo-rounds potoo-lan-headless
+          ninja -C build-potoo potoo-ppsspp potoo-rounds potoo-lan-headless potoo-reader
+      - name: reading files
+        run: python3 potoo/read_test.py build-potoo/potoo/potoo-reader
       - name: 100 rounds
         run: |
           mkdir work pictures

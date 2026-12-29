@@ -1,6 +1,6 @@
 # Only the engine's own calls are visible. Anything else the loader could share between two copies
 # of this library in one process would keep state from the last game.
-add_library(potoo-ppsspp SHARED potoo_engine.cpp potoo_engine.h lan.cpp lan.h lan_engine.h sockets.cpp)
+add_library(potoo-ppsspp SHARED potoo_engine.cpp potoo_engine.h read.cpp lan.cpp lan.h lan_engine.h sockets.cpp)
 target_include_directories(potoo-ppsspp PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(potoo-ppsspp PRIVATE Core ${CMAKE_THREAD_LIBS_INIT})
 if(APPLE)
@@ -20,3 +20,8 @@ endif()
 add_executable(potoo-rounds rounds.cpp)
 target_link_libraries(potoo-rounds PRIVATE ${CMAKE_DL_LIBS} ${CMAKE_THREAD_LIBS_INIT})
 set_target_properties(potoo-rounds PROPERTIES MACOSX_BUNDLE OFF)
+
+# What a build host asks about the files it finds.
+add_executable(potoo-reader reader.cpp)
+target_link_libraries(potoo-reader PRIVATE potoo-ppsspp)
+set_target_properties(potoo-reader PROPERTIES MACOSX_BUNDLE OFF)

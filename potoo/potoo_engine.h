@@ -57,6 +57,14 @@ POTOO_EXPORT uint32_t potoo_engine_lan_accept(uint32_t from, uint16_t from_port,
 POTOO_EXPORT bool potoo_engine_lan_receive(uint32_t stream, const void *data, int32_t length);
 POTOO_EXPORT void potoo_engine_lan_closed(uint32_t stream);
 
+// Says what a file is, as a JSON object, without starting it. Call it while no game runs.
+//   kind: disc, package (a PBP), program (a bare executable), update, ps1, video or unknown.
+//   DISC_ID, TITLE, CATEGORY, DISC_VERSION, APP_VER: as the game's PARAM.SFO has them, where it does.
+//   titles: its names by the console's language number. icon, picture: whether it brings these.
+// The pictures are written to the folder art as icon.png and picture.png, when art isn't null. Returns the
+// length of the text, which is in out if that is less than size.
+POTOO_EXPORT int32_t potoo_engine_read(const char *file, const char *art, char *out, int32_t size);
+
 // Stops the game, joins every thread and frees everything, then sends ENDED.
 POTOO_EXPORT void potoo_engine_end(void);
 
