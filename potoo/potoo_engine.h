@@ -16,7 +16,7 @@ typedef enum {
 	POTOO_EVENT_STARTED = 1,      // The game is booted. text: its id.
 	POTOO_EVENT_FRAME = 2,        // A frame was shown. value: how many so far.
 	POTOO_EVENT_OUTPUT = 3,       // The program printed something. text: what.
-	POTOO_EVENT_FAILED = 4,       // The game could not start. text: why.
+	POTOO_EVENT_FAILED = 4,       // The game could not start, or crashed. text: why.
 	POTOO_EVENT_ENDED = 5,        // Everything is stopped and freed. Always the last event.
 	POTOO_EVENT_QUIT = 6,         // The game quit by itself. potoo_engine_end is still to be called.
 } PotooEvent;

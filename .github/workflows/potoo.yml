@@ -39,6 +39,8 @@ jobs:
           ninja -C build-potoo potoo-ppsspp potoo-rounds potoo-lan-headless potoo-reader
       - name: reading files
         run: python3 potoo/read_test.py build-potoo/potoo/potoo-reader
+      - name: how a game ends
+        run: python3 potoo/ends_test.py build-potoo/potoo/potoo-rounds build-potoo/lib/libpotoo-ppsspp.so assets
       - name: 100 rounds
         run: |
           mkdir work pictures

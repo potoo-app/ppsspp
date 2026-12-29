@@ -1,5 +1,6 @@
 // Loads a fresh copy of the engine, plays for a while, quits and starts over, and prints what each round
-// left behind. With ROUND_SAME every round uses the one copy loaded first.
+// left behind. With ROUND_SAME every round uses the one copy loaded first. ROUND_END is quit or failed when
+// that is how the game itself has to end.
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -22,13 +23,14 @@
 namespace fs = std::filesystem;
 
 static std::atomic<int64_t> frames;
-static std::atomic<int> failed, ended;
+static std::atomic<int> failed, ended, quit_itself;
 static std::string output;
 
 static void Event(void *, int32_t event, int64_t value, const char *text) {
 	if (event == POTOO_EVENT_FRAME) frames = value;
 	if (event == POTOO_EVENT_OUTPUT) output += text;
 	if (event == POTOO_EVENT_ENDED) ended++;
+	if (event == POTOO_EVENT_QUIT) quit_itself++;
 	if (event == POTOO_EVENT_FAILED) {
 		failed++;
 		fprintf(stderr, "failed: %s\n", text);
@@ -84,6 +86,7 @@ int main(int argc, char **argv) {
 	const fs::path pictures = getenv("ROUND_PICTURES") ? getenv("ROUND_PICTURES") : "";
 	const bool offscreen = getenv("ROUND_OFFSCREEN") != nullptr;
 	const bool same = getenv("ROUND_SAME") != nullptr;
+	const std::string ending = getenv("ROUND_END") ? getenv("ROUND_END") : "";
 	void *handle = nullptr;
 	int bad = 0;
 	long allowed = 1000, files = 1000;
@@ -107,7 +110,7 @@ int main(int argc, char **argv) {
 		auto end = (decltype(&potoo_engine_end))dlsym(handle, "potoo_engine_end");
 		auto audio = (decltype(&potoo_engine_audio))dlsym(handle, "potoo_engine_audio");
 		frames = 0;
-		failed = ended = 0;
+		failed = ended = quit_itself = 0;
 		output.clear();
 		const std::string config = "{\"game\":\"" + game + "\",\"assets\":\"" + argv[2] + "\",\"memory\":\"" +
 			(folder / "memory").string() + "\",\"data\":\"" + (folder / "data").string() + "\",\"offscreen\":" + (offscreen ? "true" : "false") +
@@ -133,7 +136,7 @@ int main(int argc, char **argv) {
 		// The system's own (Metal, Dispatch) come with the first game and stay, so the second round sets the mark.
 		if (i < 2) allowed = left.threads, files = left.files;
 		const bool drew = pictures.empty() || fs::exists(pictures / ("round" + std::to_string(i) + ".png"));
-		const bool good = !failed && ended == 1 && frames > 0 && drew && left.threads <= allowed && left.files <= files;
+		const bool good = failed == (ending == "failed") && quit_itself == (ending == "quit") && ended == 1 && frames > 0 && drew && left.threads <= allowed && left.files <= files;
 		printf("%3d %s frames %4ld quit %4ld ms threads %ld files %ld resident %ld MB own %ld MB %s\n", i, good ? "ok " : "BAD", (long)frames,
 			took, left.threads, left.files, left.resident, left.own, fs::path(game).filename().c_str());
 		fflush(stdout);

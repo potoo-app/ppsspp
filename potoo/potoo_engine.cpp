@@ -304,13 +304,16 @@ void Play(GraphicsContext *graphics) {
 			BeginFrame(draw);
 		}
 	}
-	const bool quit = !g_ending;
+	// Anything but a powerdown is a crash: a bad memory access, or a program that could not be loaded.
+	const bool stopped = !g_ending, crashed = stopped && coreState != CORE_POWERDOWN;
 	EndFrame(draw);
 	if (!g_options.picture.empty()) {
 		SavePicture();
 	}
 	PSP_Shutdown(true);
-	if (quit) {
+	if (crashed) {
+		Send(POTOO_EVENT_FAILED, 0, "The game crashed.");
+	} else if (stopped) {
 		Send(POTOO_EVENT_QUIT, 0, nullptr);
 	}
 }
