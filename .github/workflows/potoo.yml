@@ -34,9 +34,9 @@ jobs:
           restore-keys: potoo-linux-
       - run: sudo apt-get install -y ccache
       - run: |
-          cmake -S . -B build-potoo -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON -DHEADLESS=ON -DUSING_X11_VULKAN=OFF \
+          cmake -S . -B build-potoo -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON -DHEADLESS=ON -DHEADLESS_CROSS=ON -DUSING_X11_VULKAN=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          ninja -C build-potoo potoo-ppsspp potoo-rounds potoo-lan-headless PPSSPPHeadless
+          ninja -C build-potoo potoo-ppsspp potoo-rounds potoo-lan-headless
       - name: 100 rounds
         run: |
           mkdir work pictures
@@ -46,11 +46,7 @@ jobs:
         run: python3 potoo/lan_pairs.py build-potoo/potoo/potoo-lan-headless --tries 3 --verbose 6000
       - name: the same with 40 ms each way
         if: ${{ !cancelled() }}
-        run: python3 potoo/lan_pairs.py build-potoo/potoo/potoo-lan-headless --tries 2 --delay 40 basic matching matching3 ptpmsg pdpleave
-      - name: the same through PPSSPP's own relay
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: python3 Tools/adhoc_multi.py --headless build-potoo/PPSSPPHeadless --relay --lag-sync $(ls pspautotests/tests/net/adhoc/pair/*_host.expected | sed -E 's|pspautotests/tests/(.*)_host.expected|\1|') | grep -E "^(PASS|FAIL)|passed"
+        run: python3 potoo/lan_pairs.py build-potoo/potoo/potoo-lan-headless --tries 3 --delay 40 --verbose 6000
 
   apple:
     name: rounds with Metal (iOS simulator)

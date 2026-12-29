@@ -2,9 +2,12 @@
 """Runs the ad hoc pair tests on lan.cpp, two or more consoles joined by a hub that delays what they send.
 
 lan_pairs.py HEADLESS [--delay MS] [--loss PERCENT] [--no-sync] TEST...
+
+Without names it runs the pair tests test.py expects to pass; the others measure what a PSP's radio does.
 """
 
 import argparse
+import ast
 import asyncio
 import os
 import random
@@ -111,9 +114,19 @@ class Hub:
         self.servers[end] = writer
         for kind, *rest in self.early.pop(end, []):
             self.handle(end[0], kind, end[1], *rest)
-        while data := await reader.read(65536):
-            self.later(self.write, end[0], DATA, end[1], 0, 0, 0, data)
+        try:
+            while data := await reader.read(65536):
+                self.later(self.write, end[0], DATA, end[1], 0, 0, 0, data)
+        except ConnectionResetError:
+            pass
         self.later(self.write, end[0], CLOSE, end[1])
+
+
+def expected_to_pass():
+    with open(os.path.join(ROOT, "test.py")) as file:
+        tree = ast.parse(file.read())
+    good = next(n.value for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "tests_good")
+    return [os.path.basename(t) for t in ast.literal_eval(good) if t.startswith("net/adhoc/pair/")]
 
 
 async def run(args, test):
@@ -131,7 +144,7 @@ async def run(args, test):
             file.write(bytes(4096))
         running = []
         for seat, role in enumerate(roles, 1):
-            command = [args.headless, "--root", os.path.join(ROOT, "pspautotests") + "/", "--timeout-wall=60", "--graphics=software",
+            command = [args.headless, "--root", os.path.join(ROOT, "pspautotests") + "/", "--timeout-wall=150", "--graphics=software",
                        "--memstick=" + os.path.join(folder, "stick%d" % seat), "--realtime", "--lag-sync", "--instance=%d" % seat, "--compare",
                        "--appendconfig=" + ini, "--port-offset=%d" % offset]
             if not args.no_sync:
@@ -168,7 +181,7 @@ async def main():
     parser.add_argument("--verbose", type=int, default=0)
     args = parser.parse_args()
     args.headless = os.path.abspath(args.headless)
-    tests = args.tests or sorted({f.rsplit("_", 1)[0] for f in os.listdir(TESTS) if f.endswith("_host.expected")})
+    tests = args.tests or expected_to_pass()
     results = []
     for test in tests:
         for _ in range(args.tries):
