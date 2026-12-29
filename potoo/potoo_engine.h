@@ -1,0 +1,65 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "lan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define POTOO_ENGINE_API 1
+#define POTOO_EXPORT __attribute__((visibility("default")))
+
+typedef enum {
+	POTOO_EVENT_STARTED = 1,      // The game is booted. text: its id.
+	POTOO_EVENT_FRAME = 2,        // A frame was shown. value: how many so far.
+	POTOO_EVENT_OUTPUT = 3,       // The program printed something. text: what.
+	POTOO_EVENT_FAILED = 4,       // The game could not start. text: why.
+	POTOO_EVENT_ENDED = 5,        // Everything is stopped and freed. Always the last event.
+} PotooEvent;
+
+// Called from the engine's own thread, except ENDED, which comes from the caller of potoo_engine_end.
+typedef void (*PotooEventCallback)(void *context, int32_t event, int64_t value, const char *text);
+
+// The version of this interface the engine was built with.
+POTOO_EXPORT int32_t potoo_engine_api(void);
+
+// Starts a game. config is a JSON object:
+//   game, assets, memory, data: paths. layer: use the Metal layer given to potoo_engine_set_layer.
+//   jit: whether code may be generated. mac: the console's network address, name: its player's name.
+//   groupServer: the address in the room that answers for the ad hoc server, "10.0.0.1".
+//   offscreen: draw without a layer, picture: where to save the last picture when the game ends. For tests.
+// One game per loaded copy of the library.
+POTOO_EXPORT bool potoo_engine_start(const char *config, PotooEventCallback callback, void *context);
+
+// The CAMetalLayer to draw into, before start.
+POTOO_EXPORT void potoo_engine_set_layer(void *layer);
+
+// Buttons held now, as the PSP numbers them, and the stick from -1 to 1.
+POTOO_EXPORT void potoo_engine_input(uint32_t buttons, float x, float y);
+
+// Fills interleaved 16-bit stereo at the given rate. Returns the frames that were real sound.
+POTOO_EXPORT int32_t potoo_engine_audio(int16_t *out, int32_t frames, int32_t rate);
+
+POTOO_EXPORT void potoo_engine_pause(bool paused);
+
+// The room's network, before start. Without it the console's WLAN switch is off. The engine has no other
+// way to reach a network.
+POTOO_EXPORT void potoo_engine_lan(const PotooLan *lan);
+
+// What arrives from the room. from is the sender's address as the room knows it.
+POTOO_EXPORT void potoo_engine_lan_datagram(uint32_t from, uint16_t from_port, uint16_t to_port, const void *data, int32_t length);
+// Someone connects to the game. Returns the new stream's number, or 0 when nothing listens there.
+POTOO_EXPORT uint32_t potoo_engine_lan_accept(uint32_t from, uint16_t from_port, uint16_t to_port);
+// Bytes on a stream. False once the engine has ended it.
+POTOO_EXPORT bool potoo_engine_lan_receive(uint32_t stream, const void *data, int32_t length);
+POTOO_EXPORT void potoo_engine_lan_closed(uint32_t stream);
+
+// Stops the game, joins every thread and frees everything, then sends ENDED.
+POTOO_EXPORT void potoo_engine_end(void);
+
+#ifdef __cplusplus
+}
+#endif

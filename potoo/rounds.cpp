@@ -1,0 +1,138 @@
+// Loads a fresh copy of the engine, plays for a while, quits and starts over, as Potoo does between
+// games, and prints what each round left behind.
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
+
+#include "potoo_engine.h"
+
+namespace fs = std::filesystem;
+
+static std::atomic<int64_t> frames;
+static std::atomic<int> failed, ended;
+static std::string output;
+
+static void Event(void *, int32_t event, int64_t value, const char *text) {
+	if (event == POTOO_EVENT_FRAME) frames = value;
+	if (event == POTOO_EVENT_OUTPUT) output += text;
+	if (event == POTOO_EVENT_ENDED) ended++;
+	if (event == POTOO_EVENT_FAILED) {
+		failed++;
+		fprintf(stderr, "failed: %s\n", text);
+	}
+}
+
+struct Left {
+	long threads, files, resident, own;  // the last two in MB
+};
+
+#ifdef __APPLE__
+static Left Look() {
+	Left left{};
+	thread_act_array_t threads;
+	mach_msg_type_number_t count = 0;
+	if (task_threads(mach_task_self(), &threads, &count) == KERN_SUCCESS) {
+		for (mach_msg_type_number_t i = 0; i < count; i++) mach_port_deallocate(mach_task_self(), threads[i]);
+		vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(*threads));
+	}
+	left.threads = count;
+	for (int fd = 0; fd < 1024; fd++)
+		if (fcntl(fd, F_GETFD) != -1) left.files++;
+	task_vm_info_data_t info;
+	mach_msg_type_number_t size = TASK_VM_INFO_COUNT;
+	if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &size) == KERN_SUCCESS) {
+		left.resident = (long)(info.resident_size >> 20);
+		left.own = (long)(info.phys_footprint >> 20);
+	}
+	return left;
+}
+#else
+static Left Look() {
+	Left left{};
+	std::ifstream in("/proc/self/status");
+	for (std::string line; std::getline(in, line);) {
+		if (line.rfind("Threads:", 0) == 0) left.threads = atol(line.c_str() + 8);
+		if (line.rfind("VmRSS:", 0) == 0) left.resident = atol(line.c_str() + 6) / 1024;
+		if (line.rfind("RssAnon:", 0) == 0) left.own = atol(line.c_str() + 8) / 1024;
+	}
+	for (auto &e : fs::directory_iterator("/proc/self/fd")) { (void)e; left.files++; }
+	return left;
+}
+#endif
+
+int main(int argc, char **argv) {
+	if (argc < 6) {
+		fprintf(stderr, "rounds <library> <assets> <work folder> <count> <game>...\n");
+		return 2;
+	}
+	const fs::path library = argv[1], work = argv[3];
+	const int count = atoi(argv[4]);
+	const int milliseconds = getenv("ROUND_MS") ? atoi(getenv("ROUND_MS")) : 1000;
+	const fs::path pictures = getenv("ROUND_PICTURES") ? getenv("ROUND_PICTURES") : "";
+	const bool offscreen = getenv("ROUND_OFFSCREEN") != nullptr;
+	int bad = 0;
+	long allowed = 1000, files = 1000;
+	for (int i = 0; i < count; i++) {
+		const std::string game = argv[5 + i % (argc - 5)];
+		const fs::path folder = work / ("round" + std::to_string(i));
+		fs::create_directories(folder / "memory");
+		fs::create_directories(folder / "data");
+		const fs::path copy = folder / library.filename();
+		fs::copy_file(library, copy, fs::copy_options::overwrite_existing);
+		void *handle = dlopen(copy.c_str(), RTLD_NOW | RTLD_LOCAL);
+		if (!handle) {
+			fprintf(stderr, "%s\n", dlerror());
+			return 1;
+		}
+		auto start = (decltype(&potoo_engine_start))dlsym(handle, "potoo_engine_start");
+		auto end = (decltype(&potoo_engine_end))dlsym(handle, "potoo_engine_end");
+		auto audio = (decltype(&potoo_engine_audio))dlsym(handle, "potoo_engine_audio");
+		frames = 0;
+		failed = ended = 0;
+		output.clear();
+		const std::string config = "{\"game\":\"" + game + "\",\"assets\":\"" + argv[2] + "\",\"memory\":\"" +
+			(folder / "memory").string() + "\",\"data\":\"" + (folder / "data").string() + "\",\"offscreen\":" + (offscreen ? "true" : "false") +
+			(pictures.empty() ? "" : ",\"picture\":\"" + (pictures / ("round" + std::to_string(i) + ".png")).string() + "\"") + "}";
+		if (!start(config.c_str(), Event, nullptr)) return 1;
+		int16_t sound[960];
+		const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+		while (std::chrono::steady_clock::now() < until) {
+			audio(sound, 480, 48000);
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		const auto quit = std::chrono::steady_clock::now();
+		end();
+		const long took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - quit).count();
+		if (getenv("ROUND_CLOSE")) dlclose(handle);
+		fs::remove_all(folder);
+		// A joined thread is still counted for a moment.
+		Left left = Look();
+		for (int wait = 0; wait < 100 && left.threads > allowed; wait++) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			left = Look();
+		}
+		// The system's own (Metal, Dispatch) come with the first game and stay, so the second round sets the mark.
+		if (i < 2) allowed = left.threads, files = left.files;
+		const bool drew = pictures.empty() || fs::exists(pictures / ("round" + std::to_string(i) + ".png"));
+		const bool good = !failed && ended == 1 && frames > 0 && drew && left.threads <= allowed && left.files <= files;
+		printf("%3d %s frames %4ld quit %4ld ms threads %ld files %ld resident %ld MB own %ld MB %s\n", i, good ? "ok " : "BAD", (long)frames,
+			took, left.threads, left.files, left.resident, left.own, fs::path(game).filename().c_str());
+		fflush(stdout);
+		if (!good) bad++;
+	}
+	printf("bad rounds: %d of %d\n", bad, count);
+	return bad ? 1 : 0;
+}

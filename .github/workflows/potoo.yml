@@ -1,0 +1,100 @@
+name: Potoo engine
+
+on:
+  push:
+    branches: [potoo]
+    tags: ["potoo-*"]
+  pull_request:
+    branches: [potoo]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: rounds and ad hoc (Linux)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/checkout-submodules.sh
+      - name: dependencies
+        run: |
+          sudo apt-get update -y -qq
+          sudo apt-get install -y ninja-build libgl1-mesa-dev libglu1-mesa-dev libfontconfig1-dev
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/ccache
+          key: potoo-linux-${{ github.sha }}
+          restore-keys: potoo-linux-
+      - run: sudo apt-get install -y ccache
+      - run: |
+          cmake -S . -B build-potoo -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON -DHEADLESS=ON -DUSING_X11_VULKAN=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ninja -C build-potoo potoo-ppsspp potoo-rounds potoo-lan-headless PPSSPPHeadless
+      - name: 100 rounds
+        run: |
+          mkdir work pictures
+          ROUND_PICTURES=$PWD/pictures build-potoo/potoo/potoo-rounds build-potoo/lib/libpotoo-ppsspp.so assets work 100 \
+            pspautotests/demos/{cube,blit,morph,lights}.pbp
+      - name: ad hoc play between two consoles
+        run: python3 potoo/lan_pairs.py build-potoo/potoo/potoo-lan-headless --tries 3 --verbose 6000
+      - name: the same with 40 ms each way
+        if: ${{ !cancelled() }}
+        run: python3 potoo/lan_pairs.py build-potoo/potoo/potoo-lan-headless --tries 2 --delay 40 basic matching matching3 ptpmsg pdpleave
+      - name: the same through PPSSPP's own relay
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: python3 Tools/adhoc_multi.py --headless build-potoo/PPSSPPHeadless --relay --lag-sync $(ls pspautotests/tests/net/adhoc/pair/*_host.expected | sed -E 's|pspautotests/tests/(.*)_host.expected|\1|') | grep -E "^(PASS|FAIL)|passed"
+
+  apple:
+    name: rounds with Metal (iOS simulator)
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/checkout-submodules.sh
+      - run: brew install ninja ccache
+      - uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/ccache
+          key: potoo-apple-${{ github.sha }}
+          restore-keys: potoo-apple-
+      - name: build
+        run: |
+          for platform in SIMULATOR OS; do
+            cmake -S . -B build-$platform -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON -DHEADLESS=OFF \
+              -DCMAKE_TOOLCHAIN_FILE=cmake/Toolchains/ios.cmake -DIOS_PLATFORM=$platform -DIOS_APP_STORE=ON \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            ninja -C build-$platform potoo-ppsspp potoo-rounds
+          done
+      - name: what the library shows and needs
+        if: ${{ !cancelled() }}
+        run: |
+          library=$(find build-OS -name 'libpotoo-ppsspp.dylib' -type f)
+          ls -l "$library"
+          otool -L "$library"
+          nm -gU "$library"
+          test -z "$(nm -gU "$library" | grep -v ' _potoo_engine_')"
+          test -z "$(nm -gu "$library" | grep -wE '_socket|_getaddrinfo|_gethostbyname')"
+      - name: 50 rounds
+        run: |
+          device=$(xcrun simctl create potoo com.apple.CoreSimulator.SimDeviceType.iPhone-17)
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b > /dev/null
+          mkdir work pictures
+          SIMCTL_CHILD_ROUND_OFFSCREEN=1 SIMCTL_CHILD_ROUND_PICTURES=$PWD/pictures xcrun simctl spawn "$device" \
+            "$(find $PWD/build-SIMULATOR -name potoo-rounds -type f)" "$(find $PWD/build-SIMULATOR -name 'libpotoo-ppsspp.dylib' -type f)" \
+            $PWD/assets $PWD/work 50 $PWD/pspautotests/demos/{cube,blit,morph,lights}.pbp
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 7
+          if-no-files-found: ignore

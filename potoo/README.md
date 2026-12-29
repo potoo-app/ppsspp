@@ -1,0 +1,16 @@
+# PPSSPP as Potoo's PSP engine
+
+This branch is a PPSSPP release plus this folder, the `POTOO` option in the root `CMakeLists.txt` and one workflow. PPSSPP's own files stay as they are, so moving to its next release is a rebase.
+
+It builds one library, `potoo-ppsspp`, that [Potoo](https://github.com/potoo-app/potoo) loads while a game runs. `potoo_engine.h` is everything Potoo sees of it.
+
+- **One game per copy.** Potoo loads a fresh copy of the library for each game. `potoo_engine_end` stops every thread before it returns. `rounds.cpp` checks that by starting and quitting games over and over.
+- **No network of its own.** `sockets.cpp` replaces the system's socket and name lookup calls inside the library. Ad hoc play goes through the room Potoo gives it (`lan.h`), and `lan.cpp` carries PPSSPP's relay transport over that room.
+- **Tests.** `lan_pairs.py` runs PPSSPP's ad hoc tests, which were recorded on real PSPs, between consoles joined only by such a network, with as much delay as you ask for.
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON
+ninja -C build potoo-ppsspp
+```
+
+For an iPhone or iPad, add `-DCMAKE_TOOLCHAIN_FILE=cmake/Toolchains/ios.cmake -DIOS_PLATFORM=OS -DIOS_APP_STORE=ON`.

@@ -1336,6 +1336,11 @@ file(GLOB UIImages CONFIGURE_DEPENDS
     assets/ui_images/*.svg
 )
 
+option(POTOO "Build the engine library Potoo loads" OFF)
+if(POTOO)
+	add_subdirectory(potoo)
+endif()
+
 if(HEADLESS)
 	set(HeadlessSource
 		headless/AndroidHeadlessGLContext.h
