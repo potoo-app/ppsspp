@@ -96,6 +96,16 @@ jobs:
           export SIMCTL_CHILD_ROUND_OFFSCREEN=1
           SIMCTL_CHILD_ROUND_PICTURES=$PWD/pictures rounds
           SIMCTL_CHILD_ROUND_SAME=1 rounds
+      - name: the Mac app
+        if: ${{ !cancelled() }}
+        run: |
+          cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release -DPOTOO=ON -DHEADLESS=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ninja -C build-mac potoo-mac potoo-reader
+          python3 potoo/read_test.py "$(find build-mac -name potoo-reader -type f)"
+          app=$(find $PWD/build-mac -name PPSSPP.app -type d)
+          codesign --force --deep --sign - --options runtime --entitlements potoo/mac/PPSSPP.entitlements "$app"
+          python3 potoo/mac/app_test.py "$app" assets pspautotests/demos/{cube,blit,morph,lights}.pbp
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

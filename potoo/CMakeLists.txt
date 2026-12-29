@@ -6,7 +6,32 @@ target_link_libraries(potoo-ppsspp PRIVATE Core ${CMAKE_THREAD_LIBS_INIT})
 if(APPLE)
 	target_link_options(potoo-ppsspp PRIVATE "LINKER:-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.txt")
 	set_target_properties(potoo-ppsspp PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/exports.txt)
-	target_link_libraries(potoo-ppsspp PRIVATE "-framework Foundation -framework CoreGraphics -framework QuartzCore -framework Metal -framework IOSurface")
+	target_sources(potoo-ppsspp PRIVATE darwin.cpp ../Common/Render/Text/draw_text_cocoa.mm)
+	set_source_files_properties(../Common/Render/Text/draw_text_cocoa.mm PROPERTIES COMPILE_FLAGS -fobjc-arc)
+	target_link_libraries(potoo-ppsspp PRIVATE "-framework Foundation -framework CoreGraphics -framework CoreText -framework QuartzCore -framework Metal -framework IOSurface")
+	if(IOS)
+		target_link_libraries(potoo-ppsspp PRIVATE "-framework UIKit")
+	else()
+		target_link_libraries(potoo-ppsspp PRIVATE "-framework AppKit")
+		# The app Potoo starts for a game on a Mac.
+		add_executable(potoo-mac MACOSX_BUNDLE mac/main.mm)
+		foreach(language en de es fr ja zh-Hans zh-Hant)
+			target_sources(potoo-mac PRIVATE mac/${language}.lproj/Localizable.strings)
+			set_source_files_properties(mac/${language}.lproj/Localizable.strings PROPERTIES MACOSX_PACKAGE_LOCATION Resources/${language}.lproj)
+		endforeach()
+		target_include_directories(potoo-mac PRIVATE ${CMAKE_SOURCE_DIR})
+		target_link_libraries(potoo-mac PRIVATE potoo-ppsspp "-framework AppKit -framework AudioToolbox -framework Carbon -framework GameController -framework QuartzCore")
+		target_compile_options(potoo-mac PRIVATE -fobjc-arc -mmacosx-version-min=26.0)
+		target_link_options(potoo-mac PRIVATE -mmacosx-version-min=26.0)
+		set_target_properties(potoo-mac PROPERTIES
+			OUTPUT_NAME PPSSPP
+			MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/mac/Info.plist
+			BUILD_WITH_INSTALL_RPATH ON
+			INSTALL_RPATH @executable_path/../Frameworks)
+		add_custom_command(TARGET potoo-mac POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:potoo-mac>/Frameworks
+			COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:potoo-ppsspp> $<TARGET_BUNDLE_CONTENT_DIR:potoo-mac>/Frameworks/)
+	endif()
 else()
 	target_link_options(potoo-ppsspp PRIVATE "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map" LINKER:--no-undefined)
 	set_target_properties(potoo-ppsspp PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/exports.map)
