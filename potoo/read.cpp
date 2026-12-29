@@ -15,6 +15,7 @@
 #include "Core/FileSystems/BlockDevices.h"
 #include "Core/FileSystems/ISOFileSystem.h"
 #include "Core/Loaders.h"
+#include "Core/Util/PathUtil.h"
 #include "Core/Util/PkgUnpack.h"
 
 namespace {
@@ -81,6 +82,7 @@ const char *Kind(IdentifiedFileType type) {
 	case IdentifiedFileType::PSP_ISO_NP:
 		return "disc";
 	case IdentifiedFileType::PSP_PBP:
+	case IdentifiedFileType::PSP_PBP_DIRECTORY:  // A PBP that is already in a PSP/GAME folder.
 		return "package";
 	case IdentifiedFileType::PSP_PS1_PBP:
 	case IdentifiedFileType::PSX_ISO:
@@ -95,13 +97,11 @@ const char *Kind(IdentifiedFileType type) {
 }
 
 // An update brings a new executable for a disc, an add-on only files. A whole game sold as a package is neither.
-const char *DescribePackage(FileLoader *loader, json::JsonWriter *json) {
-	PkgReader reader;
-	std::string error;
-	if (!reader.Open(loader, &error)) {
+const char *PackageKind(const PkgInfo &info) {
+	// It names a folder.
+	if (!IsSafePathComponent(info.isGameUpdate ? info.discId : info.titleId)) {
 		return "unknown";
 	}
-	const PkgInfo &info = reader.Info();
 	bool installs = false;
 	for (const PkgItem &item : info.items) {
 		const std::string path = PkgItemInstallPath(item);
@@ -113,20 +113,32 @@ const char *DescribePackage(FileLoader *loader, json::JsonWriter *json) {
 	if (!installs) {
 		return "unknown";
 	}
-	json->writeString("DISC_ID", ReplaceInvalidUTF8(info.isGameUpdate ? info.discId : info.titleId));
-	json->writeString("TITLE", ReplaceInvalidUTF8(info.title));
-	if (!info.isGameUpdate) {
-		return "addon";
-	}
-	json->writeString("DISC_VERSION", ReplaceInvalidUTF8(info.discVersion));
-	json->writeString("APP_VER", ReplaceInvalidUTF8(info.appVer));
-	return "update";
+	return info.isGameUpdate ? "update" : "addon";
 }
 
-void Write(const Path &folder, const char *name, const std::vector<u8> &data) {
-	if (!data.empty()) {
-		File::WriteDataToFile(false, data.data(), data.size(), folder / name);
+const char *DescribePackage(FileLoader *loader, json::JsonWriter *json) {
+	PkgReader reader;
+	std::string error;
+	if (!reader.Open(loader, &error)) {
+		return "unknown";
 	}
+	const PkgInfo &info = reader.Info();
+	const char *kind = PackageKind(info);
+	if (!strcmp(kind, "unknown")) {
+		return kind;
+	}
+	json->writeString("DISC_ID", ReplaceInvalidUTF8(info.isGameUpdate ? info.discId : info.titleId));
+	json->writeString("TITLE", ReplaceInvalidUTF8(info.title));
+	if (info.isGameUpdate) {
+		json->writeString("DISC_VERSION", ReplaceInvalidUTF8(info.discVersion));
+		json->writeString("APP_VER", ReplaceInvalidUTF8(info.appVer));
+	}
+	return kind;
+}
+
+// Whether there is such a picture, and in the folder if one is given.
+bool Write(const char *folder, const char *name, const std::vector<u8> &data) {
+	return !data.empty() && (!folder || File::WriteDataToFile(false, data.data(), data.size(), Path(std::string(folder)) / name));
 }
 
 std::string Describe(const std::string &file, const char *art) {
@@ -142,7 +154,7 @@ std::string Describe(const std::string &file, const char *art) {
 		if (!ReadDisc(loader.get(), &contents)) {
 			kind = "unknown";
 		}
-	} else if (type == IdentifiedFileType::PSP_PBP) {
+	} else if (type == IdentifiedFileType::PSP_PBP || type == IdentifiedFileType::PSP_PBP_DIRECTORY) {
 		if (!ReadPBP(loader.get(), &contents)) {
 			kind = "unknown";
 		}
@@ -167,29 +179,31 @@ std::string Describe(const std::string &file, const char *art) {
 		}
 		json.pop();
 	}
-	json.writeBool("icon", !contents.icon.empty());
-	json.writeBool("picture", !contents.picture.empty());
+	json.writeBool("icon", Write(art, "icon.png", contents.icon));
+	json.writeBool("picture", Write(art, "picture.png", contents.picture));
 	json.end();
-	if (art) {
-		Write(Path(std::string(art)), "icon.png", contents.icon);
-		Write(Path(std::string(art)), "picture.png", contents.picture);
-	}
 	return json.str();
 }
 
 }  // namespace
 
 int32_t potoo_engine_read(const char *file, const char *art, char *out, int32_t size) {
+	if (!file) {
+		return 0;
+	}
 	const std::string text = Describe(file, art);
-	if ((int32_t)text.size() < size) {
+	if (out && (int32_t)text.size() < size) {
 		memcpy(out, text.c_str(), text.size() + 1);
 	}
 	return (int32_t)text.size();
 }
 
 int32_t potoo_engine_unpack(const char *file, const char *folder) {
+	if (!file || !folder) {
+		return 1;
+	}
 	std::unique_ptr<FileLoader> loader(ConstructFileLoader(Path(std::string(file))));
 	PkgReader reader;
 	std::string error;
-	return loader->Exists() && reader.Open(loader.get(), &error) && InstallPkg(reader, Path(std::string(folder)), nullptr, &error) ? 0 : 1;
+	return loader->Exists() && reader.Open(loader.get(), &error) && strcmp(PackageKind(reader.Info()), "unknown") && InstallPkg(reader, Path(std::string(folder)), nullptr, &error) ? 0 : 1;
 }

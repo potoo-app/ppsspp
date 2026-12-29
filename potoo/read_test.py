@@ -96,6 +96,10 @@ def main():
         whole = pbp(about)
         is_whole(read(write("EBOOT.PBP", whole)), "package")
 
+        is_whole(read(write("PSP/GAME/TEST00001/EBOOT.PBP", whole)), "package")
+        said = subprocess.run([reader, os.path.join(folder, "EBOOT.PBP"), os.path.join(folder, "nowhere")], capture_output=True, timeout=30)
+        assert not json.loads(said.stdout)["icon"] and not json.loads(said.stdout)["picture"], said
+
         images = [whole]
         for name, data in {"SYSDIR/EBOOT.BIN": b"\x7fELF" + bytes(2048), "PARAM.SFO": about, "ICON0.PNG": ICON, "PIC1.PNG": PICTURE}.items():
             write("disc/PSP_GAME/" + name, data)
@@ -122,7 +126,14 @@ def main():
         assert said["kind"] == "addon" and said["DISC_ID"] == "TEST00001" and said["TITLE"] == "Paper Kites", said
         assert subprocess.run([reader, "--unpack", os.path.join(folder, "addon.pkg"), os.path.join(folder, "more")], timeout=30).returncode == 0
         assert os.listdir(os.path.join(folder, "more")) == ["kites.edat"] and not os.path.exists(os.path.join(folder, "out.bin"))
-        assert read(write("game.pkg", pkg("TEST00001", {"USRDIR/CONTENT/EBOOT.PBP": (True, whole)})))["kind"] == "unknown"
+        for name, bad in {
+            "game.pkg": pkg("TEST00001", {"USRDIR/CONTENT/EBOOT.PBP": (True, whole)}),
+            "empty.pkg": pkg("TEST00001", {"PARAM.SFO": store}),
+            "elsewhere.pkg": pkg("../../../x", {"PARAM.SFO": store, "USRDIR/CONTENT/kites.edat": (True, b"kites")}),
+        }.items():
+            said, nothing = read(write(name, bad)), os.path.join(folder, "nothing")
+            assert said["kind"] == "unknown" and "DISC_ID" not in said, (name, said)
+            assert subprocess.run([reader, "--unpack", os.path.join(folder, name), nothing], timeout=30).returncode == 1 and not os.path.exists(nothing), name
         assert subprocess.run([reader, "--unpack", os.path.join(folder, "EBOOT.PBP"), out], timeout=30).returncode == 1
         images += [update, addon]
 
