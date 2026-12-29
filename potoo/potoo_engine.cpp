@@ -17,6 +17,7 @@
 #include "Common/File/VFS/DirectoryReader.h"
 #include "Common/File/VFS/VFS.h"
 #include "Common/GPU/GraphicsContext.h"
+#include "Common/Data/Text/I18n.h"
 #include "Common/GPU/thin3d.h"
 #include "Common/Log/LogManager.h"
 #include "Common/Net/Resolve.h"
@@ -324,6 +325,7 @@ void Run() {
 	Configure();
 	g_threadManager.Init(cpu_info.num_cores, cpu_info.logical_cpu_count);
 	g_VFS.Register("", new DirectoryReader(Path(g_options.assets)));
+	g_i18nrepo.LoadIni(g_options.language);  // For the dialogs the console itself shows.
 	Core_RegisterDebugOutputListeners([](DebugOutputChannel, std::string_view text) {
 		Send(POTOO_EVENT_OUTPUT, 0, std::string(text).c_str());
 	}, [](const DebugScreenshotDesc &) {});

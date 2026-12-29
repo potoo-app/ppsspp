@@ -113,3 +113,30 @@ jobs:
           path: pictures
           retention-days: 7
           if-no-files-found: ignore
+      - name: what Potoo downloads
+        run: |
+          potoo/pack.sh build-mac build-OS potoo-ppsspp.tar.gz
+          mkdir packed
+          tar -xzf potoo-ppsspp.tar.gz -C packed
+          python3 potoo/read_test.py packed/host/potoo-reader
+          python3 potoo/mac/app_test.py packed/mac/PPSSPP.app packed/assets pspautotests/demos/cube.pbp
+      - uses: actions/upload-artifact@v7
+        with:
+          name: potoo-ppsspp
+          path: potoo-ppsspp.tar.gz
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/potoo-')
+    needs: [linux, apple]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: potoo-ppsspp
+      - run: gh release create "$GITHUB_REF_NAME" potoo-ppsspp.tar.gz --verify-tag --title "$GITHUB_REF_NAME" --notes "PPSSPP for Potoo, built from this tag."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
