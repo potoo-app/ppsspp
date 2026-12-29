@@ -1,12 +1,15 @@
 #!/bin/bash
-# Puts what Potoo downloads into one archive: the Mac app, the framework for iPhone and iPad, the reader for a
-# build host and the files all of them need.
+# Makes the two archives of a release in the folder OUT.
 #
-#   potoo/pack.sh MAC_BUILD IOS_BUILD ARCHIVE
+# potoo-ppsspp.tar.gz is what a build host downloads: the Mac app, the framework for iPhone and iPad, the reader
+# and the files all of them need. PPSSPP.xcframework.zip is for an app that carries the engine itself, on a device
+# or in the simulator. The files the engine needs are in its folder assets.
+#
+#   potoo/pack.sh MAC_BUILD IOS_BUILD SIMULATOR_BUILD OUT
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-mac=$1 ios=$2 archive=$3
+mac=$1 ios=$2 simulator=$3 out=$4
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 
@@ -17,7 +20,7 @@ find_one() {
 	echo "$found"
 }
 
-mkdir -p "$folder/host" "$folder/mac" "$folder/ios/PPSSPP.framework"
+mkdir -p "$folder/host" "$folder/mac" "$out"
 cp -R "$here/../assets" "$folder/assets"
 
 cp -R "$(find_one "$mac" PPSSPP.app d)" "$folder/mac/"
@@ -33,12 +36,29 @@ done
 install_name_tool -add_rpath @executable_path "$reader"
 codesign --force --sign - "$folder/host/libpotoo-ppsspp.dylib" "$reader"
 
-framework=$folder/ios/PPSSPP.framework
-cp "$(find_one "$ios" libpotoo-ppsspp.dylib f)" "$framework/PPSSPP"
-strip -x "$framework/PPSSPP"
-install_name_tool -id @rpath/PPSSPP.framework/PPSSPP "$framework/PPSSPP"
-cp "$here/ios/Info.plist" "$framework/Info.plist"
-plutil -convert binary1 "$framework/Info.plist"
-codesign --force --sign - "$framework"
+make_framework() {
+	local framework=$2/PPSSPP.framework
+	mkdir -p "$framework"
+	cp "$(find_one "$1" libpotoo-ppsspp.dylib f)" "$framework/PPSSPP"
+	strip -x "$framework/PPSSPP"
+	install_name_tool -id @rpath/PPSSPP.framework/PPSSPP "$framework/PPSSPP"
+	cp "$here/ios/Info.plist" "$framework/Info.plist"
+	plutil -replace CFBundleSupportedPlatforms -json "[\"$3\"]" "$framework/Info.plist"
+	plutil -convert binary1 "$framework/Info.plist"
+}
 
-tar -czf "$archive" -C "$folder" assets host ios mac
+make_framework "$ios" "$folder/ios" iPhoneOS
+codesign --force --sign - "$folder/ios/PPSSPP.framework"
+tar -czf "$out/potoo-ppsspp.tar.gz" -C "$folder" assets host ios mac
+
+carried=$folder/carried
+slices=()
+for slice in "$ios iPhoneOS" "$simulator iPhoneSimulator"; do
+	platform=${slice##* }
+	make_framework "${slice% *}" "$carried/$platform" "$platform"
+	cp -R "$folder/assets" "$carried/$platform/PPSSPP.framework/assets"
+	codesign --force --sign - "$carried/$platform/PPSSPP.framework"
+	slices+=(-framework "$carried/$platform/PPSSPP.framework")
+done
+xcodebuild -create-xcframework "${slices[@]}" -output "$carried/PPSSPP.xcframework" > /dev/null
+ditto -c -k --norsrc --noextattr --keepParent "$carried/PPSSPP.xcframework" "$out/PPSSPP.xcframework.zip"

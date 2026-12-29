@@ -122,15 +122,20 @@ jobs:
           if-no-files-found: ignore
       - name: what Potoo downloads
         run: |
-          potoo/pack.sh build-mac build-OS potoo-ppsspp.tar.gz
+          potoo/pack.sh build-mac build-OS build-SIMULATOR release
           mkdir packed
-          tar -xzf potoo-ppsspp.tar.gz -C packed
+          tar -xzf release/potoo-ppsspp.tar.gz -C packed
           python3 potoo/read_test.py packed/host/potoo-reader
           python3 potoo/mac/app_test.py packed/mac/PPSSPP.app packed/assets pspautotests/demos/cube.pbp
+          ditto -x -k release/PPSSPP.xcframework.zip packed
+          for slice in packed/PPSSPP.xcframework/*/PPSSPP.framework; do
+            codesign --verify --strict "$slice"
+            test -f "$slice/assets/compat.ini"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: potoo-ppsspp
-          path: potoo-ppsspp.tar.gz
+          path: release
           retention-days: 7
 
   release:
@@ -143,7 +148,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: potoo-ppsspp
-      - run: gh release create "$GITHUB_REF_NAME" potoo-ppsspp.tar.gz --verify-tag --title "$GITHUB_REF_NAME" --notes "PPSSPP for Potoo, built from this tag."
+      - run: gh release create "$GITHUB_REF_NAME" potoo-ppsspp.tar.gz PPSSPP.xcframework.zip --verify-tag --title "$GITHUB_REF_NAME" --notes "PPSSPP for Potoo, built from this tag."
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
